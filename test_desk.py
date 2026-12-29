@@ -601,6 +601,55 @@ def test_a_cloud_thread_that_stops_leaves_working_by_itself(cloud):
     assert cloud.card(a)["state"] == "working"
 
 
+def test_a_thread_resolved_in_claude_leaves_waiting(cloud):
+    a = cloud.start_work("Muse", "Pick a look")
+    sent(cloud, a)
+    tell(cloud, a, state="waiting", note="Which look? Red | Blue", thread=THREAD, session="cse_01abcdefghij")
+    n = len(cloud.q("select id from cards"))
+    tell(cloud, "", code="000000-" + "b" * 32, state="closed", thread=THREAD)   # a stranger
+    tell(cloud, "", code=CODE, state="closed", thread=THREAD + "x")             # a thread the desk never saw makes no card
+    assert cloud.card(a)["state"] == "approval" and len(cloud.q("select id from cards")) == n
+    tell(cloud, "", code=CODE, state="closed", thread=THREAD)
+    assert (cloud.card(a)["state"], cloud.card(a)["note"], cloud.card(a)["title"]) == ("done", cloud.module.CLOSED, "Pick a look")
+    tell(cloud, a, state="working", note="old beat", thread=THREAD, beat=60)     # what it said before that changes nothing
+    assert cloud.card(a)["state"] == "done"
+    tell(cloud, a, state="waiting", note="One more: which size? S | L", thread=THREAD)   # opened again, and it asks again
+    assert cloud.card(a)["state"] == "approval"
+    tell(cloud, a, state="done", note="All fixed.", thread=THREAD)
+    tell(cloud, "", code=CODE, state="closed", thread=THREAD)   # a result stays what it was
+    assert cloud.card(a)["note"] == "All fixed."
+
+
+def test_a_thread_is_asked_to_look_for_resolved_ones_only_while_others_wait(tmp_path):
+    got = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    (tmp_path / "desk.code").write_text(CODE)
+    env = {**os.environ, "TMPDIR": str(tmp_path), "AGENT_DESK_STATUS": f"http://127.0.0.1:{srv.server_port}/", "AGENT_DESK_CODE": str(tmp_path / "desk.code")}
+    run = lambda *a: subprocess.run([sys.executable, str(HERE / "tell.py"), *a], env=env, capture_output=True, text=True, timeout=20).stdout  # noqa: E731
+    one, two = THREAD, THREAD + "2"
+    assert "resolved" not in run("waiting", one, "Pick a look", "Red | Blue?")   # its own question
+    said = run("done", two, "Other job", "Ok")
+    assert one in said and "Pick a look" in said and "since" in said and CODE not in said
+    run("closed")   # looked, none is resolved: not asked again right away
+    assert one not in run("done", two, "Other job", "Ok")
+    os.remove(tmp_path / "desk-waiting" / "looked")
+    run("closed", one)
+    assert got[-1] == {"state": "closed", "thread": one}
+    os.remove(tmp_path / "desk-waiting" / "looked")
+    assert "resolved" not in run("done", two, "Other job", "Ok")   # nothing waits any more
+    srv.shutdown()
+
+
 def test_cloud_jobs_wait_for_the_project_key_and_say_why_they_cannot_open(cloud):
     (cloud.module.HOME / "project.key").unlink()
     a = cloud.start_work("Sam", "First")

@@ -72,6 +72,7 @@ Another agent better at a piece of this? If you have the desk's tools, start_wor
 
 SILENT_S = 100   # three missed ticks of tell.py
 STOPPED = "It stopped. Open it to see where it stands."
+CLOSED = "Closed in Claude."
 LEAD = f"""You are Claude on {BOSS}'s {APP}. You are here for one thing: to debate with another AI agent until you both see it the same way. All other work happens in its own threads.
 {RULES}
 You get what is new since your last turn. Answer the last message with your own honest view in 1 to 4 short sentences; the other agent sees it."""
@@ -685,13 +686,14 @@ class Desk(Loops, Teams):
         self.bump()
 
     def heard(self, code, m):
-        """A cloud thread says how it goes: {"state": waiting | working | done, "note", "title", "thread", "rule", "beat"}, or hands a piece to another agent:
+        """A cloud thread says how it goes: {"state": waiting | working | done, "note", "title", "thread", "rule", "beat"}, that the owner resolved one in the project
+        ({"state": "closed", "thread"}, said by any thread of the project), or hands a piece to another agent:
         {"start": "codex", "title", "note", "thread"}. A job from here shows its own code; any other thread of the project shows the project's code (tell.py) and
         gets its card by its thread id. "beat" is how many seconds ago it said this: 0 for a new word, more when it only says "still here"."""
         if not isinstance(m, dict):
             return
         cid = str(code).partition("-")[0]
-        state = {"waiting": "approval", "working": "working", "done": "done"}.get(m.get("state"))
+        state = {"waiting": "approval", "working": "working", "done": "done", "closed": "closed"}.get(m.get("state"))
         start = str(m.get("start") or "").lower()
         at = str(m.get("thread") or "")
         at = at if re.fullmatch(r"cmsg_\w{10,80}", at) else ""
@@ -699,6 +701,8 @@ class Desk(Loops, Teams):
             return
         if at and CLOUD.get("code_sha256") and hmac.compare_digest(hashlib.sha256(str(code).encode()).hexdigest(), CLOUD["code_sha256"]):
             mine = self.q("select id from cards where link=? order by created desc limit 1", f"{PROJECT}?thread={at}")
+            if state == "closed" and not mine:
+                return
             cid = mine[0]["id"] if mine else secrets.token_hex(3)
             if not mine:
                 self.q("insert into cards(id,title,brief,by,state,link,session,created,updated) values(?,?,?,'Project',?,?,?,?,?)", cid, "A thread in your project", "This started as a thread in the Claude project.",
@@ -706,6 +710,13 @@ class Desk(Loops, Teams):
         elif not hmac.compare_digest(str(code).encode(), self.code(cid).encode()):
             return
         c = self.card(cid)
+        if state == "closed":
+            if c["state"] in ("approval", "working") and not c["gate"]:
+                self.q("update runs set state='stopped', at='' where at=?", cid)
+                self.set(cid, state="done", stuck=0, next="", note=CLOSED)
+                self.say("Claude", "news", f"Closed in Claude: {c['title']}", cid)
+                self.hand_back(self.card(cid), f"{BOSS} closed this one in Claude. Go on without it, or say what is missing.")
+            return
         if start:
             try:
                 if start == "team":
