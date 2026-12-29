@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__APP__</title>
-<link rel="icon" href="/icon.png"><link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.png"><link rel="manifest" href="/manifest.json"><link rel="stylesheet" href="/teams.css">
 <!-- The look: Lexend, 18px and up, wide spacing, left aligned, no italics or capitals, few words, red waiting, blue working, green done,
      and a picture for each, one next thing on top, Listen on every answer, no chat on the screen: threads and boxes only, and nothing to type in but Find.
      A waiting card shows only the question and its answers as buttons; own words go in the opened card. Keep it that way. -->
@@ -167,7 +167,7 @@ function card(c){
   if(c.state=='approval'&&c.cost)e.append(el('div','price',c.cost))
   e.append(el('h3','',c.title))
   const r=el('div','row'), who=el('div','by');who.append(face(c.agent,'s'),nm(c)+(c.step?', step '+c.step:c.by!=S.owner&&!/^(Project|Desk|Inbox)$/.test(c.by)&&c.by!=nm(c)?' for '+by(c):''))
-  if(c.gate!='loop')e.append(who)
+  if(c.gate!='loop'&&c.gate!='team')e.append(who)
   if(c.stuck){e.append(el('p','bad','Stuck. '+clean(c.note)));r.append(btn('Try again','main',()=>move(c,'working')),btn('Stop','',()=>move(c,'done')))}
   else if(busy(c))e.append(bar(),el('p','',now(c)))
   else if(questions(c).length)e.append(...questions(c))
@@ -252,7 +252,7 @@ function draw(){
   $('who').replaceChildren(p('you','You','My rules',0,rules),...S.agents.map(a=>{
     const cloud=S.cloud&&a.id=='claude', app=a.is=='app', on=a.seen||cloud&&a.is!='signin', t={thinking:'Thinking',signin:'Connect',missing:'Not installed'}[a.is]||(on?'Ready':'Connect')
     return p(a.id,a.name,t,!on||/Conn|Not/.test(t),t=='Connect'&&(app&&S.relay&&a.id=='muse'?muse:()=>signin(a.id)))}))
-  const on=S.loops.filter(l=>l.on).length,L=btn('Loops'+(on?' '+on:''),'loops',loops,'loop');$('who').append(L)
+  const on=S.loops.filter(l=>l.on).length,L=btn('Loops'+(on?' '+on:''),'loops',loops,'loop');$('who').append(L,btn('Teams'+(S.teams.filter(t=>t.state=='on'||t.state=='rest').length?' '+S.teams.filter(t=>t.state=='on'||t.state=='rest').length:''),'loops',()=>teams(),'team'))
   // the side panel
   const side=$('side'), y=side.scrollTop, g=(h,l)=>l.length?[el('h2','',h),...l.map(thread)]:[], is=k=>S.cards.filter(c=>c.state==k)
   side.replaceChildren(...g('Waiting for you',is('approval')),...g('Working',is('working')),...g('Done',is('done')),...g('Earlier',S.earlier));side.scrollTop=y
@@ -266,6 +266,7 @@ function thread(c){
 const close=()=>btn('Close','',()=>$('dlg').close(),'x')
 async function show(id){
   const c=get(id);if(!c)return oops('That card was cleared. Find still has it.')
+  if(c.gate=='team')return teams(c.loop)
   open=id;const top=el('div','top'), acts=el('div','row acts'), go=(name,to,cls='')=>acts.append(btn(name,cls,()=>{move(c,to);$('dlg').close()}))
   top.append(el('h2','',c.title),close())
   if(c.link)acts.append(goer(c,c.can&&c.state=='approval'?'':'go')); if(has(c).length)acts.append(opener(c,'')); if(c.stuck)go('Try again','working'); c.state=='done'?go('Do it again','working'):go('Put in Done','done')
@@ -281,10 +282,13 @@ async function steps(id){
 $('dlg').onclose=()=>{open=null;hush()}
 $('dlg').onclick=e=>{if(e.target==$('dlg'))$('dlg').close()}
 
+</script>
+<script src="/teams.js"></script>
+<script>
 let findT
 $('find').oninput=()=>{clearTimeout(findT);const q=$('find').value.trim();if(!q)old=[];else findT=setTimeout(()=>api('/api/find?q='+encodeURIComponent(q)).then(r=>{if(q==$('find').value.trim()){old=r;draw()}}).catch(()=>{}),200);S&&draw()}
 ;(async()=>{for(let v=0;;){
-  try{S=await api('/api/state?v='+v);v=S.v;page??=S.page;const [at,...why]=(S.oops||'').split(' ');if(at>bad){if(Date.now()/1000-at<60)oops(why.join(' '));bad=+at}if(page!=S.page&&!held&&!$('dlg').open)return location.reload();draw();if(open)steps(open);await new Promise(r=>setTimeout(r,150))}
+  try{S=await api('/api/state?v='+v);v=S.v;page??=S.page;const [at,...why]=(S.oops||'').split(' ');if(at>bad){if(Date.now()/1000-at<60)oops(why.join(' '));bad=+at}if(page!=S.page&&!held&&!$('dlg').open&&!tm.open)return location.reload();draw();teamTick();if(open)steps(open);await new Promise(r=>setTimeout(r,150))}
   catch{v=0;await new Promise(r=>setTimeout(r,1500))}}})()
 </script>
 </body>

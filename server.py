@@ -40,6 +40,7 @@ import config
 from agents import AGENTS
 from config import APP, HERE, HOME, OWNER, PORT, QUIET, S, WIN
 from loops import Loops, now
+from teams import Teams
 
 DOOR = os.environ.get("AGENT_DESK_DOOR") or S["door"]
 CLOUD = S["claude_project"]                     # Claude's jobs as threads in a claude.ai project (docs/claude-project.md). Empty = Claude Code on this computer
@@ -169,7 +170,7 @@ def asks(note: str, full: bool = False) -> list[dict]:
     return out[:3]
 
 
-class Desk(Loops):
+class Desk(Loops, Teams):
     def __init__(self):
         for d in ("inbox", "memory", "trees"):
             (HOME / d).mkdir(parents=True, exist_ok=True)
@@ -208,6 +209,7 @@ class Desk(Loops):
                 if old:
                     self.db.execute("update cards set link=? where id=?", (old[0], c["id"]))
         self.door_key, self.helper_key = config.key("door"), config.key("helper")
+        self.teams_start()
 
     # -------------------------------------------------------------------------------------------- small helpers
     def q(self, sql, *a):
@@ -351,6 +353,8 @@ class Desk(Loops):
     def move(self, cid, to):
         """The owner dragged a card, or pressed its button."""
         c = self.card(cid)
+        if c["gate"] == "team":   # the team's own buttons
+            return self.team_do(c["loop"], "go" if to == "working" else "stop" if self.team(c["loop"])["state"] in ("on", "rest") else "finish" if self.team(c["loop"])["best"] else "drop", {})
         if to == "working" and (c["state"] == "done" or c["stuck"]):
             self.say(OWNER, "news", f"Again: {c['title']}", cid)
             if self.place(c) == "cloud" and c["session"] and not c["stuck"]:
@@ -387,6 +391,9 @@ class Desk(Loops):
             if why:
                 self.set(cid, state=c["state"], note=c["note"], hidden=c["hidden"], beat=0)
             return self.start_work(who, c["title"], f"{text}\n\nThis goes on with an earlier job. Its thread: {c['link'] or 'none'}. Where it stands: {c['state']}. {c['note']}", agent=c["agent"])
+        if c["gate"] == "team":
+            self.team_do(c["loop"], "note", {"text": text})
+            return "The team reads it before its next turn."
         if c["gate"] and c["state"] == "approval":
             raise ValueError(f"This card waits for {BOSS}'s own yes.")
         if self.place(c) == "cloud" and not c["session"]:
@@ -473,9 +480,6 @@ class Desk(Loops):
             self.q("update cards set next='', inbox='' where id=?", cid)
         a = AGENTS[c["agent"]]
         self.bump()
-        errors = HOME / "jobs" / f"{cid}.err"
-        errors.parent.mkdir(exist_ok=True)
-        late = None
         try:
             if not c["dir"] or not Path(c["dir"]).exists():
                 c["dir"] = str(agents.workdir(self.folders.get(c["folder"]) or next(iter(self.folders.values())), cid, self.start_from(c)))
@@ -485,30 +489,22 @@ class Desk(Loops):
             session = c["session"] or agents.new_session()
             words = c["inbox"] if again else self.first_words(c) + (f"\n\nWhat came in since:\n{c['inbox']}" if c["inbox"] else "") + (f"\n\nWhat you said last time:\n{self.result(cid)}" if c["session"] else "")
             cmd, stdin = agents.command(c["agent"], session, Path(c["dir"]), words, cid, again)
-            with errors.open("w+", encoding="utf-8", errors="replace") as err:
-                p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=c["dir"], env={**agents.clean(), "AGENT_DESK_CARD": cid}, encoding="utf-8",
-                                     errors="replace", start_new_session=not WIN, **QUIET)
+            said = [""]
+
+            def started(p):
                 with self.lock:
                     self.busy[cid] = p
                     if self.card(cid)["state"] == "done":   # stopped while it was starting
                         self.kill(p)
-                late = threading.Timer(S["max_minutes"] * 60, self.kill, args=(p,))
-                late.start()
-                threading.Thread(target=self.feed_in, args=(p, stdin), daemon=True).start()
-                for line in p.stdout:
-                    said = got["say"]
-                    try:
-                        a["read"](line, got)
-                    except (ValueError, KeyError, TypeError, AttributeError):
-                        continue   # not one of its events
-                    if got["session"] and got["session"] != c["session"]:
-                        c["session"] = got["session"]
-                        self.q("update cards set session=? where id=?", c["session"], cid)
-                    if got["say"] != said and self.card(cid)["state"] == "working":
-                        self.set(cid, note=one_line(got["say"], 400))
-                code = p.wait()
-                err.seek(0)
-                noise = err.read()[-3000:].strip()
+
+            def heard():
+                if got["session"] and got["session"] != c["session"]:
+                    c["session"] = got["session"]
+                    self.q("update cards set session=? where id=?", c["session"], cid)
+                if got["say"] != said[0] and self.card(cid)["state"] == "working":
+                    said[0] = got["say"]
+                    self.set(cid, note=one_line(got["say"], 400))
+            code, noise = self.run(cmd, stdin, c["dir"], a["read"], got, heard, started=started, env={"AGENT_DESK_CARD": cid})
             if not got["session"]:
                 self.q("update cards set session=? where id=?", session, cid)
             ok = got["done"] if got["done"] is not None else code == 0 and bool(got["final"].strip())
@@ -516,11 +512,38 @@ class Desk(Loops):
                 why = got["error"] or got["final"] or noise or f"it ended with code {code} and no words"
         except (OSError, subprocess.SubprocessError) as e:
             why = str(e)
+        self.turn_over(cid, got["final"].strip(), why)
+
+    def run(self, cmd, stdin, cwd, read, got, heard=lambda: None, seconds=None, started=lambda p: None, env=None):
+        """Start a program and read it line by line to its end -> (its code, what it said on the side). read fills `got`, heard runs after every line that said something."""
+        (HOME / "jobs").mkdir(exist_ok=True)
+        errors = HOME / "jobs" / f"{secrets.token_hex(6)}.err"
+        late = None
+        try:
+            with errors.open("w+", encoding="utf-8", errors="replace") as err:
+                p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=cwd, env={**agents.clean(), **(env or {})}, encoding="utf-8",
+                                     errors="replace", start_new_session=not WIN, **QUIET)
+                started(p)
+                late = threading.Timer(seconds or S["max_minutes"] * 60, self.kill, args=(p,))
+                late.start()
+                threading.Thread(target=self.feed_in, args=(p, stdin), daemon=True).start()
+                for line in p.stdout:
+                    try:
+                        read(line, got)
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue   # not one of its events
+                    heard()
+                code = p.wait()
+                err.seek(0)
+                return code, err.read()[-3000:].strip()
         finally:
             if late:
                 late.cancel()
             errors.unlink(missing_ok=True)
-        self.turn_over(cid, got["final"].strip(), why)
+
+    @staticmethod
+    def signed_out(why):
+        return bool(SIGN_IN.search(why))
 
     def start_from(self, c):
         """A piece begins with what the job that asked has so far, when both work in the same folder."""
@@ -544,7 +567,7 @@ class Desk(Loops):
             c = self.card(cid)
             if c["dir"]:
                 agents.keep(c["dir"], c["title"])
-            out = bool(why) and bool(SIGN_IN.search(why))
+            out = self.signed_out(why)
             if out:
                 self.signed[c["agent"]] = "signin"
             elif not why:
@@ -685,6 +708,8 @@ class Desk(Loops):
         c = self.card(cid)
         if start:
             try:
+                if start == "team":
+                    return self.new_team("Claude", f"{m.get('title')}\n\n{m.get('note')}", m.get("folder") or "", parent=cid)
                 self.start_work("Claude", m.get("title"), m.get("note"), m.get("cost"), agent=start, folder=m.get("folder"), parent=cid)
             except ValueError as e:
                 self.into(c, c["note"], f"{APP} could not start \"{one_line(m.get('title'))}\": {e}", lambda why: None)
@@ -741,7 +766,7 @@ class Desk(Loops):
         if now() - self.door_at < SILENT_S and DOOR:
             return
         for c in self.q("select * from cards where state='working' and stuck=0 and next='' and case when beat>0 then beat<? else updated<? end", now() - SILENT_S, now() - 12 * 3600):
-            if self.place(c) != "here":
+            if self.place(c) != "here" and c["gate"] != "team":
                 self.set(c["id"], state="done", note=STOPPED)
                 self.q("update runs set state='stopped', at='' where at=?", c["id"])
 
@@ -764,6 +789,8 @@ class Desk(Loops):
         if not said:
             raise ValueError("Pick an answer first.")
         self.say(who, "news", f"Answered: {c['title']}. {one_line(said, 200)}", cid)
+        if c["gate"] == "team" and text:
+            self.team_do(c["loop"], "note", {"text": text})
         if c["gate"]:
             return self.gate(c, picks.get("0") == "Yes")
         first = (f"{BOSS} answered on {APP}, their own app." if owner else f"{who} answered on {APP} for {BOSS}, who lets {who} answer there. It is not {BOSS}'s yes to money or deleting.")
@@ -777,7 +804,9 @@ class Desk(Loops):
 
     def gate(self, c, yes):
         """A card that could not start without the owner's own yes: a job with a price, or a new loop."""
-        if c["gate"] == "loop":
+        if c["gate"] == "team":
+            self.team_gate(c, yes)
+        elif c["gate"] == "loop":
             self.q("update cards set state='done', note=?, hidden=1, updated=? where id=?", "On" if yes else "Off", now(), c["id"])
             self.switch_loop(c["loop"], yes)
         elif yes:
@@ -962,7 +991,14 @@ class Desk(Loops):
                            "do": {**text, "description": "What this step does. Say when it should go around again: it then ends with NEXT: again. NEXT: stop ends the loop early"}}, "required": ["agent", "do"]}},
                     rounds={"type": "integer", "description": "How often it may go around for one start. Usual 3"}, per_day={"type": "integer", "description": "Starts a day at most. Usual 20"}),
                tool("loops", "Every loop: what it does, on or off, and how it went last time."), tool("run_loop", "Start a loop that is on, now.", ["name"], name=text, about={**text, "description": "What it should look at"}),
-               tool("stop_loop", "Turn a loop off.", ["name"], name=text)]
+               tool("stop_loop", "Turn a loop off.", ["name"], name=text),
+               tool("start_team", f"For a very hard goal that one try will not reach: a team of agents that tries many ideas, tests them against each other and keeps the best, over and over, on its own. {BOSS} presses Yes "
+                    "before it starts. Give the whole goal with every fact it needs: nobody can ask you later.", ["goal"], goal=text, my_card={**text, "description": "Your own card, so its result comes back to you"},
+                    folder={"type": "string", "enum": list(self.folders), "description": "Only when the goal is to change code: a git folder"},
+                    budget={"type": "string", "enum": ["small", "normal", "big", "endless"], "description": "How much of the week's plan it may use: about 3, 10 or 25 percent, or no limit. Usual: normal"},
+                    files={"type": "array", "maxItems": 12, "items": {"type": "object", "properties": {"name": text, "text": text}, "required": ["name", "text"]}, "description": "Skills and documents the team should follow, whole"}),
+               tool("teams", "Every team: its goal, where it stands, its best result so far and what it learned."),
+               tool("tell_team", "Tell a team something it should know.", ["team", "text"], team=text, text=text)]
         if role != "claude":
             out.append(tool("debate", "Debate something with Claude until you both see it the same way. Say your honest view and why; Claude answers here or in look; "
                             f"answer back, or say you agree. Claude then writes the agreed answer for {BOSS}.", ["text"], text=text, topic={**text, "description": "What it is about, the first time only"}))
@@ -1055,6 +1091,20 @@ class Desk(Loops):
         if name == "stop_loop":
             self.switch_loop(a["name"], False)
             return "Off."
+        if name == "start_team":
+            mine = str(a.get("my_card") or mine)
+            if mine and self.card(mine)["agent"] != role:
+                raise ValueError("my_card is not a card you are working on.")
+            tid = self.new_team(who, a["goal"], a.get("folder") or "", a.get("budget") or "normal", mine)
+            for f in a.get("files") or []:
+                self.team_file(tid, str(f["name"]), str(f["text"]).encode())
+            return f"Team {tid} waits on {APP} for {BOSS}'s yes. " + ("Its result comes into your thread by itself: end your turn now." if mine else "teams shows how it goes.")
+        if name == "teams":
+            return json.dumps([{"team": t["id"], **{k: t[k] for k in ("name", "goal", "state", "round", "lessons", "said")}, "best": (self.a_try(t["best"]) or {}).get("text", "")[:6000]}
+                               for t in (self.team(x["id"]) for x in self.teams_short()[:12])], ensure_ascii=False)
+        if name == "tell_team":
+            self.team_do(a["team"], "note", {"text": f"{who} says: {a['text']}"})
+            return "The team reads it before its next turn."
         if name == "debate":
             if not self.kv("debate"):
                 self.open_debate(who, a.get("topic") or a["text"])
@@ -1151,12 +1201,14 @@ class Desk(Loops):
 
     def inbox(self):
         """Any program can add work: inbox/<name>.json {"title", "brief", "agent", "folder", "cost"}, or {"past": [...]} to hand over old threads. The clock of the loops ticks here too."""
-        code = [HERE / f for f in ("server.py", "agents.py", "loops.py", "config.py")]
+        code = [HERE / f for f in ("server.py", "agents.py", "loops.py", "teams.py", "team_words.py", "config.py")]
         born = [f.stat().st_mtime for f in code]
         while True:
             if [f.stat().st_mtime for f in code] != born and not self.busy and not self.lead_busy:   # new code landed: start again with it
-                self.again = True
-                return self.httpd.shutdown()   # main() starts the new one
+                self.hold = True   # teams end the turns they are in and wait
+                if not self.team_procs:
+                    self.again = True
+                    return self.httpd.shutdown()   # main() starts the new one
             self.quiet()
             self.loops_tick()
             for f in (HOME / "inbox").glob("*.json"):
@@ -1188,7 +1240,7 @@ class Desk(Loops):
                 f["step"] = steps[f["id"]]
         return {"v": self.v, "app": APP, "owner": OWNER, "cards": cards, "earlier": [face(c) for c in self.q("select * from cards where hidden=1 and gate<>'loop' order by updated desc limit 40")],
                 "agents": [{"id": k, "name": a["name"], "color": a["color"], "is": "thinking" if k == "claude" and self.lead_busy else self.signed[k], "seen": float(self.kv(f"{k}-seen") or self.kv(f"joined-{k}") or 0)} for k, a in AGENTS.items()],
-                "loops": self.loops(), "cloud": bool(PROJECT), "project": bool(self.project_key()) or not PROJECT, "oops": self.kv("oops"), "page": (HERE / "page.html").stat().st_mtime, "door": self.door_ok, "relay": DOOR}
+                "loops": self.loops(), "teams": self.teams_short(), "folders": [k for k, f in self.folders.items() if (f / ".git").exists()], "cloud": bool(PROJECT), "project": bool(self.project_key()) or not PROJECT, "oops": self.kv("oops"), "page": max((HERE / f).stat().st_mtime for f in ("page.html", "teams.js", "teams.css")), "door": self.door_ok, "relay": DOOR}
 
     def link(self, c):
         """Where a card opens: its thread in the agent's own app."""
@@ -1282,7 +1334,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/manifest.json":
             return self.send(200, {"name": APP, "short_name": APP, "start_url": "/", "display": "standalone", "background_color": "#fbfbf8", "theme_color": "#fbfbf8",
                                    "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}]}, "application/manifest+json")
-        kind = {"/icon.png": "image/png", "/lexend.woff2": "font/woff2"}.get(path)
+        kind = {"/icon.png": "image/png", "/lexend.woff2": "font/woff2", "/teams.js": "text/javascript; charset=utf-8", "/teams.css": "text/css; charset=utf-8"}.get(path)
         if kind:
             return self.send(200, (HERE / path[1:]).read_bytes(), kind)
         if self.headers.get("X-Desk") != d.page_key:
@@ -1299,6 +1351,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": str(e)})
             kids = d.q("select id, title, agent, state from cards where parent=? order by created", c["id"])
             return self.send(200, {"brief": c["brief"], "result": d.result(c["id"]), "dir": c["dir"], "kids": kids})
+        if path.startswith("/api/team/"):   # /api/team/<id>, /api/team/<id>/turn/<n>, /api/team/<id>/try/<n>
+            _, _, _, tid, *more = path.split("/")
+            try:
+                if not more:
+                    return self.send(200, d.team_face(tid))
+                got = d.q("select * from turns where team=? and id=?", tid, int(more[1])) if more[0] == "turn" else [x for x in [d.a_try(int(more[1]))] if x and x["team"] == tid]
+                return self.send(200, got[0]) if got else self.send(404, {"error": "That one is gone."})
+            except (ValueError, IndexError) as e:
+                return self.send(404, {"error": str(e)})
         if path == "/api/likes":
             return self.send(200, {"text": d.likes()})
         if path == "/api/muse":
@@ -1313,8 +1374,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         d, path = self.desk, self.path
         n = int(self.headers.get("Content-Length") or 0)
-        if not self.ours() or n > 500_000:
+        if not self.ours() or n > (16_000_000 if path.startswith("/api/team/file") and self.headers.get("X-Desk") == d.page_key else 500_000):
             return self.send(403, {"error": "no"})
+        if path.startswith("/api/team/file?") and self.headers.get("X-Desk") == d.page_key:
+            at = urllib.parse.parse_qs(path.partition("?")[2])
+            try:
+                d.team_file(at["team"][0], at["name"][0], self.rfile.read(n))
+                return self.send(200, {"ok": True})
+            except (ValueError, KeyError, OSError) as e:
+                return self.send(400, {"error": str(e)})
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
@@ -1354,6 +1422,10 @@ class Handler(BaseHTTPRequestHandler):
                 said = d.sign_in(body["agent"])
             elif path == "/api/loop":
                 d.drop_loop(body["name"]) if body.get("drop") else d.switch_loop(body["name"], bool(body["on"]))
+            elif path == "/api/team/new":
+                return self.send(200, {"id": d.new_team(OWNER, body.get("goal"), body.get("folder") or "", body.get("budget") or "normal")})
+            elif path == "/api/team/do":
+                d.team_do(body["team"], body["do"], body)
             elif path == "/api/rules":   # open the rules file, to change it
                 f = HOME / S["rules_file"]
                 if not f.exists():

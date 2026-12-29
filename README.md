@@ -7,6 +7,7 @@ One screen over all your AI agents. **Claude, Codex, Muse, Antigravity, or any o
 - **Talk to one agent, use them all.** Say to Claude: "have Codex write the tests, and let Muse try it like a customer." Each piece opens as its own thread. The results come back into Claude's thread by themselves.
 - **It works both ways.** Codex can give work to Claude the same way, and so can every other agent.
 - **Loops.** "When Codex ships a feature, Claude reviews it, Codex fixes it, Muse tries it." It runs every time, until you turn it off.
+- **Teams.** Give a hard goal. A group of agents tries ideas against each other, round after round, until it is good or you press Stop. You watch it live.
 - **You press buttons.** A question shows up as a card with its answers on it. Money and deleting are always your own press.
 - **It is yours.** It runs on your computer. No account, no tracking, nothing to install but Python. Your agents use the logins they already have.
 
@@ -81,6 +82,33 @@ Every step is your own words for any agent, up to 12 steps. Each one gets what s
 
 **They cannot run away.** Agents that start each other could go on forever and eat your plan. So: work made by a loop never starts a loop, a new loop is off until you press Yes, it goes around 3 times at most and starts 20 times a day at most (you can change both, up to 10 and 100), and all agents together start 40 jobs an hour at most (`per_hour`). At a limit it stops and asks you.
 
+## Teams
+
+For the things you can not just ask for once: *make our export feel instant*, *write an ad people send to their friends*. Press **Teams**, type the goal, drop in your skills and documents, press **Start the team**. You can also ask any agent to set one up, with files; it waits for your Yes.
+
+![A team at work](docs/team.png)
+
+What happens then, by itself:
+
+1. **A lead** reads the goal and your files. It decides who is on the team, what "good" means as questions with a yes or a no, and who needs which file. For code it also writes a real test, and proves that the test runs on today's version.
+2. **Scouts** look at what is really out there, and look again somewhere else when the team is stuck.
+3. **Makers** each make one, all in a different way: from nothing, better than the best, two in one, or by breaking the rule everybody follows.
+4. **A checker** who never saw how it was made answers the questions. Throwing one away takes two different agents.
+5. **Voters** see the new one next to the best one and do not know which is which. Each looks twice, the other way around the second time; one who just likes the first one they read has no say. For code the measured number decides.
+6. **A coach** writes down what worked, and the next round starts from that.
+
+**It tests itself too.** Which agent, which maker, which kind of try and which way of working wins more often gets more turns. Every fourth round the best is held against the very first one, so a team that only pleases its own voters is found out.
+
+**Your word counts most.** AI voters can agree with each other and still be wrong. Press *I like it* or *Not for me* on any result and say why: every agent reads it, a best one you do not like is not the best any more, and voters who disagree with you count less from then on. A minute of that is worth more than ten more rounds.
+
+**Change anything while it runs.** Click an agent to see what it said, give it other words, another model, another file, or take it off. Files you drop in later go to whoever needs them. Stop and go on where it was, also after a restart.
+
+**It watches your plan.** Cheap models do most of the turns. The desk reads how full your Claude and Codex plans are, and a team rests when one has used 80% of its 5 hours or 70% of its week (`"team": {"now": 80, "week": 70}`), so you have some left. You also pick its share: a little (3% of a week), normal (10%), a lot (25%), or until you stop it. It never spends money.
+
+**For code** every maker gets its own copy of the folder, and yours stays as it is. The makers and the team's own test run commands on your computer in those copies, so only point a team at code you would run yourself. What wins is on a branch, `desk/<team>-<round>-<number>`. Read it before you merge it.
+
+Every word the agents are told is in `team_words.py`. Want a team that thinks differently? Change it there.
+
 ## What it costs
 
 The desk is free and calls no paid service. Your agents use **your own plans**, so more agents means your limits go faster. Keys like `OPENAI_API_KEY` are taken away from the agents it starts, so nothing is billed per use by surprise; `"keep_env": ["OPENAI_API_KEY"]` gives one back.
@@ -119,8 +147,9 @@ Python's standard library and one web page, no build step.
 | `server.py` | the cards, handing work over, the tools agents get, the page's own calls |
 | `agents.py` | how each agent is started and read, and the copies of your code |
 | `loops.py` | loops and their limits |
+| `teams.py`, `team_words.py` | teams, and every word they are told |
 | `bridge.py` | the MCP server your agents connect to |
-| `page.html` | the screen |
+| `page.html`, `teams.js`, `teams.css` | the screen |
 | `door.py`, `tell.py` | the relay, and the word a claude.ai thread sends |
 
 Tests use stand-in agents, no AI and no money: `pip install pytest && pytest`.

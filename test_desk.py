@@ -22,12 +22,16 @@ PORT = 18777 + 10 * int(os.environ.get("PYTEST_XDIST_WORKER", "gw0")[2:])   # py
 FAKE = r'''#!{python}
 import base64, json, os, re, subprocess, sys, time, uuid
 me, args = {me!r}, sys.argv[1:]
+if args[:1] == ["app-server"]:
+    print(json.dumps({{"id": 2, "result": {{"rateLimits": {{"primary": {{"usedPercent": 5, "windowDurationMins": 300, "resetsAt": 0}}, "secondary": {{"usedPercent": 7, "windowDurationMins": 10080, "resetsAt": 0}}}}}}}})); sys.exit(0)
 stdin = sys.stdin.read()
 prompt = stdin
 if "--prompt-file" in args: prompt = open(args[args.index("--prompt-file") + 1], encoding="utf-8").read()
 if me == "antigravity" and "-p" in args: prompt = args[args.index("-p") + 1]
 if args[:2] in (["auth", "status"], ["login", "status"]):
     sys.exit(0)
+if args[:1] == ["app-server"]:
+    print(json.dumps({{"id": 2, "result": {{"rateLimits": {{"primary": {{"usedPercent": 5, "windowDurationMins": 300, "resetsAt": 0}}, "secondary": {{"usedPercent": 7, "windowDurationMins": 10080, "resetsAt": 0}}}}}}}})); sys.exit(0)
 open(os.environ["FAKE_LOG"], "a").write(json.dumps({{"me": me, "args": args, "prompt": prompt, "cwd": os.getcwd(), "keys": [k for k in os.environ if "API_KEY" in k]}}) + "\n")
 if "--cloud" in args:
     print(json.dumps({{"ok": "lost" not in prompt}})); sys.exit(0)
@@ -43,6 +47,13 @@ def out(kind, text=""):
     elif me == "muse" and kind == "end":
         print(text)
 if me == "codex": out("start")
+if "--system-prompt-file" in args or "--ephemeral" in args:   # a team's turn: test_teams.py says what it answers
+    sys.path.insert(0, {here!r})
+    from test_teams import answer
+    system = open(args[args.index("--system-prompt-file") + 1], encoding="utf-8").read() if me == "claude" else ""
+    if me == "claude": print(json.dumps({{"type": "rate_limit_event", "rate_limit_info": {{"unifiedWindows": {{"five_hour": {{"utilization": float(os.environ.get("FAKE_NOW", "0.1")), "resetsAt": 0}}, "seven_day": {{"utilization": float(os.environ.get("FAKE_WEEK", "0.2")), "resetsAt": 0}}}}}}}}))
+    open(os.environ["FAKE_LOG"], "a").write(json.dumps({{"me": me, "args": ["team"], "prompt": system + prompt, "cwd": os.getcwd()}}) + "\n")
+    out("end", answer(system + "\n" + prompt, me)); sys.exit(0)
 if "--strict-mcp-config" in args:   # the debate
     cfg = json.load(open(args[args.index("--mcp-config") + 1]))["mcpServers"]["desk"]
     import urllib.request
@@ -96,7 +107,7 @@ def build(tmp_path, monkeypatch, without=(), **settings):
     for me in ("claude", "codex", "muse", "antigravity"):
         name = "agy" if me == "antigravity" else me
         fake = tmp_path / name
-        fake.write_text(FAKE.format(python=sys.executable, me=me, bridge=str(HERE / "bridge.py")))
+        fake.write_text(FAKE.format(python=sys.executable, me=me, bridge=str(HERE / "bridge.py"), here=str(HERE)))
         fake.chmod(0o755)
         monkeypatch.delenv(f"AGENT_DESK_{name.upper()}", raising=False)
         if me not in without:
@@ -108,7 +119,7 @@ def build(tmp_path, monkeypatch, without=(), **settings):
         monkeypatch.setenv("AGENT_DESK_" + k, str(v))
     monkeypatch.setenv("FAKE_LOG", str(tmp_path / "log"))
     monkeypatch.setenv("SOME_API_KEY", "should-not-reach-an-agent")
-    for m in ("server", "loops", "agents", "config", "guard"):
+    for m in ("server", "loops", "teams", "agents", "config", "guard"):
         sys.modules.pop(m, None)
     server = importlib.import_module("server")
     d = server.Handler.desk = server.Desk()

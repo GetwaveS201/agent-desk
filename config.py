@@ -20,6 +20,7 @@ DEFAULTS = {
     "at_once": 3,                     # agents working on this computer at the same time
     "per_hour": 40,                   # new jobs an hour, all agents and loops together
     "max_minutes": 60,                # one turn of one agent
+    "team": {"at_once": 4, "now": 80, "week": 70},   # teams: turns at the same time, and they rest when this much (percent) of your plan's 5 hours or week is used, so the rest is yours
     "helpers_answer": False,          # may an agent answer a waiting card for you? Never money or deleting
     "keep_env": [],                   # names of environment keys an agent may see, like ANTHROPIC_API_KEY. Using a key costs money per use
     "memory": True,                   # the shared notes (memory/*.md)
@@ -37,6 +38,7 @@ def load() -> dict:
     if odd:
         sys.exit(f"settings.json: I do not know {', '.join(sorted(odd))}")
     s = {**DEFAULTS, **got}
+    s["team"] = {**DEFAULTS["team"], **s["team"]}
     s["home"] = Path(os.environ.get("AGENT_DESK_HOME") or s["home"]).expanduser()
     s["port"] = int(os.environ.get("AGENT_DESK_PORT") or s["port"])
     s["folders"] = {k: Path(v).expanduser() for k, v in s["folders"].items()}
