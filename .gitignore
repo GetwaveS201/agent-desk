@@ -1,0 +1,7 @@
+settings.json
+*.key
+*.db*
+*.code
+.env*
+__pycache__/
+.pytest_cache/

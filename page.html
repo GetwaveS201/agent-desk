@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__APP__</title>
+<link rel="icon" href="/icon.png"><link rel="manifest" href="/manifest.json">
+<!-- The look: Lexend, 18px and up, wide spacing, left aligned, no italics or capitals, few words, red waiting, blue working, green done,
+     and a picture for each, one next thing on top, Listen on every answer, no chat on the screen: threads and boxes only, and nothing to type in but Find.
+     A waiting card shows only the question and its answers as buttons; own words go in the opened card. Keep it that way. -->
+<style>
+@font-face{font-family:Lexend;src:url(/lexend.woff2) format("woff2");font-weight:100 900;font-display:block}
+:root{--bg:#fbfbf8;--sheet:#fbfbf8;--card:#fff;--ink:#1b2340;--soft:#56607c;--line:#dcdfe8;--field:#f0f1f4;
+--ask:#ffc2ba;--work:#aed8ff;--done:#a9e8c1;--askF:#ffecea;--workF:#e4f1ff;--doneF:#e0f7e8;--askT:#9c1c12;--workT:#0a4a86;--doneT:#0c5a33;
+--go:#127a45;--goT:#fff;--bad:#b3261e;--focus:#5a4fd6;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#141824;--sheet:#222a3e;--card:#2b3349;--ink:#f1f2f6;--soft:#b3bad0;--line:#4f5a78;--field:#3d4763;
+--ask:#ff9d90;--work:#8cc4ff;--done:#86e0ab;--askF:#1d2333;--workF:#1d2333;--doneF:#1d2333;--askT:#ff9d90;--workT:#8cc4ff;--doneT:#86e0ab;--on:#141824;
+--go:#5fdc97;--goT:#08301a;--bad:#ff9d94;--focus:#8f87f5;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 18px/1.55 Lexend,Verdana,"Segoe UI",sans-serif;letter-spacing:.02em;word-spacing:.1em;
+display:grid;grid-template:"head head" auto "side main" minmax(0,1fr)/350px minmax(0,1fr);overflow:hidden}
+button,input{font:inherit;letter-spacing:inherit;word-spacing:inherit;color:inherit}
+button{cursor:pointer;min-height:48px;border:0;border-radius:16px;padding:0 20px;font-weight:600;background:var(--field);display:inline-flex;align-items:center;justify-content:center;gap:10px}
+button:hover{filter:brightness(.96)}
+button.main{background:var(--ink);color:var(--bg)}button.go{background:var(--go);color:var(--goT)}
+button.bare{background:none;padding:0 12px;color:inherit}button.bare:hover{background:#0001;filter:none}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+input{width:100%;border:2px solid var(--line);background:var(--card);border-radius:18px;padding:12px 18px}
+input::placeholder{color:var(--soft);opacity:1}
+svg{width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.sp{flex:1}
+/* top: the one next thing */
+header{grid-area:head;display:flex;align-items:flex-start;gap:14px 20px;padding:22px 26px 18px;flex-wrap:wrap}
+#next{flex:1 1 340px}#next h1{margin:0;font-size:32px;line-height:1.2;font-weight:700;letter-spacing:0}
+#next p{margin:6px 0 0;color:var(--soft);max-width:52ch}#next .row{margin-top:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+#find{width:150px;padding:8px 16px;min-height:48px;flex:none}
+#who{display:flex;gap:10px 16px;padding-top:5px;flex-wrap:wrap}#who>*{display:flex;font-weight:400;text-align:left;padding:0;min-height:0;align-items:center;gap:9px;font-size:16px;line-height:1.2}#who .loops{background:var(--field);padding:8px 14px;border-radius:16px}#who small{display:block;font-size:14px;color:var(--soft)}
+.face{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:18px;letter-spacing:0;flex:none;background:var(--ink)}
+.face.you{color:var(--bg)}.face.off{opacity:.4}.face.s{width:26px;height:26px;font-size:14px}
+.by{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:15px;color:var(--soft);flex-wrap:wrap}
+.flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 14px}.flow b{font-weight:400;color:var(--soft)}
+/* the three boxes */
+#board{grid-area:main;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:0 26px 24px;min-height:0}
+.col{display:flex;flex-direction:column;min-height:0;border-radius:26px;overflow:hidden;outline:0 solid var(--ink);transition:outline-width .1s}
+.col[data-to=approval]{background:var(--askF);--h:var(--ask);--t:var(--askT)}.col[data-to=working]{background:var(--workF);--h:var(--work);--t:var(--workT)}.col[data-to=done]{background:var(--doneF);--h:var(--done);--t:var(--doneT)}
+.col.can{outline:3px dashed var(--t)}.col.over{outline:5px solid var(--t)}
+.col h2{margin:0;padding:4px 8px 4px 18px;background:var(--h);font-size:20px;line-height:1.2;font-weight:700;letter-spacing:0;color:var(--on,var(--t));display:flex;align-items:center;gap:10px;min-height:62px;white-space:nowrap}.col h2>*{flex:none}.col h2 .sp{flex:1}.col h2 button{padding:0 10px;gap:6px;font-size:18px}
+.col h2 i{font-style:normal}
+.list{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:14px 12px;scrollbar-width:thin;scrollbar-color:var(--t) transparent}
+.card{background:var(--card);border-radius:20px;padding:16px 18px;cursor:grab;overflow-wrap:anywhere;flex:none}
+.card:hover{box-shadow:0 0 0 3px var(--t)}.card.drag{opacity:.4}
+.card h3{margin:0;font-size:18px;line-height:1.4;font-weight:600;letter-spacing:.01em;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.card p{margin:8px 0 0;font-size:16px;line-height:1.5;color:var(--soft);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .price~p{-webkit-line-clamp:4}
+.card .price{font-size:40px;line-height:1.1;font-weight:700;letter-spacing:-.01em;margin:0 0 6px}
+.card .row{margin-top:14px}.card .row button{padding:0 16px}.card .row button.go,.card .row button.main{flex:1 0 auto}
+.q{margin-top:12px;font-weight:500;line-height:1.45}.card h3+.q{margin-top:8px}.q .picks{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.q button{width:100%;justify-content:flex-start;text-align:left;padding:10px 16px;line-height:1.3;color:var(--ink)}.q button.go{color:var(--goT)}.q button.on{background:var(--ink);color:var(--bg)}
+#steps .q{width:100%;max-width:520px;margin:0;font-size:20px}
+.card .bad,.bad{color:var(--bad);font-weight:600}
+#steps .bar{width:100%;flex:none}.bar{height:8px;border-radius:9px;background:var(--field);margin-top:14px;overflow:hidden}
+.bar::after{content:"";display:block;height:100%;width:40%;border-radius:9px;background:var(--workT);animation:go 1.8s ease-in-out var(--at) infinite alternate}
+@keyframes go{to{transform:translateX(150%)}}
+.empty{margin:auto;padding:20px 8px 60px;text-align:center;color:var(--t);font-weight:500}.empty svg{width:52px;height:52px;display:block;margin:0 auto 10px;stroke-width:2}
+/* the side panel: every thread, by where it is */
+#side{grid-area:side;overflow-y:auto;padding:0 6px 10px 26px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+#side h2{margin:0;padding:18px 10px 6px;font-size:16px;font-weight:600;color:var(--soft)}#side h2:first-child{padding-top:6px}
+.th{width:100%;min-height:52px;padding:10px;gap:12px;background:none;font-weight:400;text-align:left;justify-content:flex-start;align-items:flex-start;font-size:17px;line-height:1.4}
+.th:hover{background:var(--field);filter:none}.th .n{flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.th small{font-size:14px;line-height:24px;color:var(--soft);white-space:nowrap}
+.th.approval svg{color:var(--askT)}.th.working svg{color:var(--workT)}.th.done svg{color:var(--doneT)}.th.stuck svg,.th.stuck small{color:var(--bad)}.th.working .n,.th.approval .n{font-weight:600}
+.spin{width:22px;height:22px;margin:1px;border-radius:50%;border:3.5px solid var(--workF);border-top-color:var(--workT);border-right-color:var(--workT);flex:none;animation:spin 1s linear var(--at) infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+/* one thread's own talk */
+.m{display:flex;gap:12px;max-width:min(62ch,100%);overflow-wrap:anywhere}
+.m .t{white-space:pre-wrap;padding-top:5px}.m .t b{font-weight:700}
+.m small{display:block;font-size:15px;color:var(--soft)}
+.listen{min-height:44px;padding:0 14px;font-size:16px;font-weight:500}.listen svg{width:22px;height:22px}
+.m .listen{width:44px;padding:0;align-self:flex-start;flex:none;background:none;color:var(--soft)}.m .listen:hover{background:var(--field)}
+@media(max-width:1000px){body{grid-template:"head" auto "main" minmax(0,1fr)/minmax(0,1fr)}#side{display:none}}
+@media(max-width:760px){body{height:auto;min-height:100%;overflow:auto}#board{grid-template-columns:minmax(0,1fr)}.col{min-height:180px}.empty{padding-bottom:20px}
+header,#board{padding-left:16px;padding-right:16px}}
+/* one card, big */
+dialog{border:0;padding:0;margin:auto;height:min(860px,calc(100dvh - 40px));width:min(760px,calc(100vw - 32px));max-width:none;max-height:none;background:var(--sheet);color:var(--ink);border-radius:30px;overflow:hidden}
+dialog.short{height:fit-content}
+dialog::backdrop{background:#0b1020a6}
+#d{display:flex;flex-direction:column;height:100%}
+#d .top{padding:24px 28px 8px;display:flex;gap:14px;align-items:flex-start}
+#d h2{margin:0;font-size:26px;line-height:1.3;letter-spacing:0;flex:1;overflow-wrap:anywhere}
+#d h3{margin:0 0 4px;font-size:20px}
+#d .acts{padding:8px 28px 6px}
+#steps{flex:1;overflow-y:auto;padding:16px 28px;display:flex;flex-direction:column;gap:20px;align-items:flex-start}
+.small{color:var(--soft);font-size:16px;overflow-wrap:anywhere;white-space:pre-wrap;max-width:62ch}
+.steps2{padding:12px 28px 32px;display:grid;gap:28px}.step{display:flex;gap:16px}.step p{margin:4px 0 12px}
+#d form{padding:14px 28px 26px;display:flex;gap:10px;align-items:stretch}#d form.new{flex-direction:column}
+#d .step form{padding:0}
+#d form.new button{align-self:flex-start;min-height:58px;padding:0 34px}
+#err{position:fixed;left:50%;top:22px;transform:translateX(-50%);background:var(--bad);color:var(--bg);padding:14px 24px;border-radius:18px;max-width:90vw;font-weight:600;z-index:9}
+@media(prefers-reduced-motion:reduce){.bar::after{animation:none;width:100%}.spin{animation:none}}
+</style>
+</head>
+<body>
+<header><div id="next" class="note" aria-live="polite"></div><div id="who"></div><input id="find" type="search" placeholder="Find" aria-label="Find a card"></header>
+<main id="board"></main>
+<nav id="side" aria-label="Threads"></nav>
+<dialog id="dlg" aria-label="One card"><div id="d"></div></dialog>
+<div id="err" role="alert" hidden></div>
+<script>
+const KEY='__KEY__', $=id=>document.getElementById(id)
+const COLS=[['approval','Waiting for you','All clear','ask'],['working','Working','Nothing running','bolt'],['done','Done','Nothing yet','tick']]
+// Which box a card may be dropped in. A waiting one is answered in its thread, so dropping it on Working opens that.
+const DROPS={approval:['working','done'],working:['done'],done:['working']}
+const ICON={ask:'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 7.500v5.500M12 16.400v.1',
+bolt:'M13 3L5 14h6l-1 7l8-11h-6z',tick:'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M8 12.500l2.700 2.700L16 9.500',x:'M6 6l12 12M18 6L6 18',
+ear:'M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18.200 6.500a8 8 0 0 1 0 11',stop:'M7 7h10v10H7z',loop:'M17 3l3 3l-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3l3-3M20 13v2a3 3 0 0 1-3 3H4',
+eye:'M2.500 12s3.500-6.500 9.500-6.500s9.500 6.500 9.500 6.500s-3.500 6.500-9.500 6.500s-9.500-6.500-9.500-6.500M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6',out:'M9 5H5v14h14v-4M13 5h6v6M19 5l-9 9'}
+let bad=0, S=null, old=[], page, open=null, held=null, talking=null
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+const icon=n=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS('http://www.w3.org/2000/svg','path');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');p.setAttribute('d',ICON[n]);s.append(p);return s}
+const btn=(text,cls,fn,pic)=>{const b=el('button',cls);if(pic)b.append(icon(pic));b.append(text);b.type='button';b.onclick=e=>{e.stopPropagation();fn(b)};return b}
+const A=id=>S.agents.find(a=>a.id==id||a.name==id)
+const mark=a=>S.agents.some(x=>x!==a&&x.name[0]==a.name[0])?a.name.slice(0,2):a.name[0]   // Claude and Codex both start with C
+const face=(who,cls)=>{const a=S&&A(who),e=el('span','face '+(cls||'')+(who==S?.owner||who=='you'?' you':''),a?mark(a):who=='you'?'Y':who[0].toUpperCase());if(a)e.style.background=a.color;return e}
+const by=c=>c.by==S.owner?'You':c.by, nm=c=>A(c.agent)?.name||c.agent
+const day=t=>new Date(t*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'})
+const has=c=>(c.files||'').split('\n').filter(Boolean), get=id=>S.cards.find(x=>x.id==id)||[...S.earlier,...old].find(x=>x.id==id)
+const opener=(c,cls)=>{const n=has(c).length;return btn(n>1?'Open all '+n:'Open',cls,()=>api('/api/show',{card:c.id}).catch(()=>{}),'eye')}
+const bar=()=>{const b=el('div','bar');b.style.setProperty('--at',-(Date.now()%3600)+'ms');return b}   // a redraw does not restart it
+const clean=t=>t.replace(/^#+\s*/gm,'').replace(/^\s*[-*]\s+/gm,'• ').replace(/`/g,'')
+const words=t=>{const e=el('div','t');clean(t).split(/\*\*(.+?)\*\*/s).forEach((x,i)=>x&&e.append(i%2?el('b','',x):x));return e}
+let errT
+const oops=t=>{$('err').textContent=t;$('err').style.background=$('err').style.color='';$('err').hidden=false;clearTimeout(errT);errT=setTimeout(()=>$('err').hidden=true,5000)}
+async function api(path,body){
+  const r=await fetch(path,body?{method:'POST',headers:{'X-Desk':KEY,'Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:{'X-Desk':KEY}})
+  const j=await r.json().catch(()=>({}))
+  if(r.status==403){location.reload();throw 0}
+  if(!r.ok){oops(j.error||'That did not work.');throw 0}
+  return j}
+const copy=(text,cls,what)=>btn(text,cls,b=>navigator.clipboard.writeText(what).then(()=>b.textContent='Copied'))
+const thr=c=>api('/api/go',{card:c.id}).catch(()=>{}), goer=(c,cls)=>btn(c.state=='approval'&&!c.can?'Answer in Claude':'Open in '+nm(c),cls,()=>thr(c),'out')
+const move=(c,to)=>c.state=='approval'&&to=='working'?show(c.id):api('/api/move',{card:c.id,to}).catch(()=>{})
+// A waiting card: the question in few words and its answers as buttons (server.py asks: plain code). The last pick sends. A yes to money is said in Claude.
+const picked={}
+const send=(c,text)=>api('/api/answer',{card:c.id,picks:picked[c.id]||{},text}).then(()=>{delete picked[c.id];if(open==c.id)$('dlg').close()}).catch(()=>{})
+function questions(c,big){
+  return c.state!='approval'||!c.can?[]:(c.asks||[]).map((a,i)=>{
+    const w=el('div','q',a.q), p=el('div','picks'), mine=picked[c.id]??={}
+    if(a.own&&c.place=='cloud'&&!c.gate)p.append(btn('Yes, in Claude','go',()=>thr(c),'out'))
+    a.picks.forEach(x=>{const b=btn(x,mine[i]==x?'on':'',()=>{mine[i]=x;c.asks.every((y,j)=>mine[j]||y.own&&c.place=='cloud')?send(c,''):(draw(),open==c.id&&steps(c.id))});b.setAttribute('aria-pressed',mine[i]==x);p.append(b)})
+    if(!p.children.length&&!big)p.append(btn('Answer','go',()=>show(c.id)))
+    w.append(p);return w})}
+const busy=c=>c.state=='working'&&!c.stuck, now=c=>c.next!='go'?clean(c.note).replace(/\*\*/g,'')||nm(c)+' has it':c.place!='cloud'?'Starting':S.project?'Opening in your project':'Waiting for the key'
+// Listen: Windows' own voice reads it out. Press again to stop.
+const hush=()=>{speechSynthesis.cancel();talking=null;document.querySelectorAll('.listen').forEach(paint)}
+const paint=b=>{const on=b.dataset.say==talking;const t=on?'Stop':'Listen';b.replaceChildren(icon(on?'stop':'ear'),b.dataset.bare?'':t);b.setAttribute('aria-label',t);b.title=t}
+function listen(text,bare){
+  const b=btn('','listen',()=>{const was=talking==b.dataset.say;hush();if(was)return
+    const u=new SpeechSynthesisUtterance(text.replace(/[*#•]/g,'')),v=speechSynthesis.getVoices().filter(x=>x.lang.startsWith('en')&&x.localService)[0]
+    if(v)u.voice=v;u.rate=.95;u.onend=u.onerror=()=>talking==text&&hush();talking=text;speechSynthesis.speak(u);document.querySelectorAll('.listen').forEach(paint)})
+  b.dataset.say=text=clean(text);if(bare)b.dataset.bare=1;paint(b);return b}
+function line(who,text,note){const m=el('div','m'),d=el('div');if(note)d.append(el('small','',note));d.append(words(text));m.append(face(who),d,listen(text,1));return m}
+
+function card(c){
+  const e=el('article','card');e.dataset.id=c.id;e.draggable=true;e.tabIndex=0
+  if(c.state=='approval'&&c.cost)e.append(el('div','price',c.cost))
+  e.append(el('h3','',c.title))
+  const r=el('div','row'), who=el('div','by');who.append(face(c.agent,'s'),nm(c)+(c.step?', step '+c.step:c.by!=S.owner&&!/^(Project|Desk|Inbox)$/.test(c.by)&&c.by!=nm(c)?' for '+by(c):''))
+  if(c.gate!='loop')e.append(who)
+  if(c.stuck){e.append(el('p','bad','Stuck. '+clean(c.note)));r.append(btn('Try again','main',()=>move(c,'working')),btn('Stop','',()=>move(c,'done')))}
+  else if(busy(c))e.append(bar(),el('p','',now(c)))
+  else if(questions(c).length)e.append(...questions(c))
+  else{const t=clean(c.note).replace(/\*\*/g,'');if(t)e.append(el('p','',t));if(c.by=='Project')e.append(el('p','',day(c.updated)));if(c.state=='approval')r.append(c.can?btn('Answer','go',()=>show(c.id)):goer(c,'go'));else if(has(c).length)r.append(opener(c,''))}
+  if(r.children.length)e.append(r)
+  e.onclick=()=>show(c.id);e.onkeydown=k=>{if(k.key=='Enter'&&k.target==e)show(c.id)}
+  e.ondragstart=k=>{held=c;k.dataTransfer.setData('text/plain',c.id);k.dataTransfer.effectAllowed='move';e.classList.add('drag');document.querySelectorAll('.col').forEach(x=>x.classList.toggle('can',DROPS[c.state].includes(x.dataset.to)))}
+  e.ondragend=()=>{held=null;e.classList.remove('drag');document.querySelectorAll('.col').forEach(x=>x.classList.remove('can','over'));if(S)draw()}
+  return e}
+
+const signin=id=>api('/api/signin',{agent:id}).then(j=>j.said&&note(j.said)).catch(()=>{})
+const note=t=>{oops(t);$('err').style.background='var(--go)';$('err').style.color='var(--goT)'}
+async function muse(){
+  const M=await api('/api/muse').catch(()=>null);if(!M)return
+  open=null;const top=el('div','top'),b=el('div','steps2');top.append(el('h2','','Connect Muse'),close())
+  for(const [n,t,name,what] of [['1','Paste this to Muse, in your chat with it.','Copy the message',M.line],['2','Muse will ask for a key. Paste this there.','Copy the key',M.key]]){
+    const w=el('div');w.append(el('p','',t),copy(name,'main',what));const x=el('div','step');x.append(el('span','face you',n),w);b.append(x)}
+  $('d').replaceChildren(top,b);$('dlg').className='short';$('dlg').showModal()}
+
+// One time: the key that lets this app open threads in your Claude project. You make it, you paste it.
+function project(){
+  open=null;const top=el('div','top'),b=el('div','steps2'),f=el('form','new'),t=el('input');top.append(el('h2','','Connect your project'),close())
+  const step=(n,x)=>{const r=el('div','step'),w=el('div');w.append(...x);r.append(el('span','face you',n),w);b.append(r)}
+  step('1',[el('p','','Open the page in Claude.'),btn('Open the page','main',()=>thr({id:''}),'out')])
+  step('2',[el('p','','Press the menu next to the name, then Edit.')]);step('3',[el('p','','Next to Trigger press +, then API, then Generate token. Copy it.')])
+  t.type='password';t.placeholder='Paste the key here';t.autocomplete='off';t.setAttribute('aria-label','Key');f.append(t,el('button','go','Connect'))
+  f.onsubmit=e=>{e.preventDefault();api('/api/project',{key:t.value}).then(()=>$('dlg').close()).catch(()=>{})}
+  step('4',[f]);$('d').replaceChildren(top,b);$('dlg').className='short';$('dlg').showModal()}
+
+// How the owner likes things: every agent gets this page.
+async function rules(){
+  const j=await api('/api/likes').catch(()=>null);if(!j)return
+  open=null;const top=el('div','top'),b=el('div');b.id='steps';top.append(el('h2','','My rules'),close())
+  b.append(el('div','small','Every agent follows these.'),btn('Change them','',()=>api('/api/rules',{}).catch(()=>{})),...(/^## /m.test(j.text)?j.text.split(/^## /m).slice(1):j.text.trim()?['Rules\n'+j.text]:[]).map(t=>{const w=el('div','m'),[h,...x]=t.split('\n'),d=el('div');d.append(el('h3','',h),words(x.join('\n').trim()));w.append(d,listen(t,1));return w}))
+  $('d').replaceChildren(top,b);$('dlg').className='';$('dlg').showModal()}
+
+// Loops: when something happens, agents work after each other. Made by telling any agent; turned on and off here.
+function loops(){
+  open='loops';const top=el('div','top'),b=el('div');b.id='steps';top.append(el('h2','','Loops'),close())
+  if(!S.loops.length)b.append(el('div','small','None yet. Tell any agent, in your own words:'),line('you','Make a loop: when Codex finishes a feature, Claude reviews it, then Muse tries it like a customer. Go around until nobody finds a problem.'))
+  S.loops.forEach(l=>{const w=el('div'),f=el('div','flow'),r=el('div','row');w.append(el('h3','',l.name))
+    l.steps.forEach((x,i)=>{if(i)f.append(el('b','','then'));f.append(x.agent=='maker'?el('span','','whoever did it'):face(x.agent,'s'),x.agent=='maker'?'':A(x.agent)?.name||x.agent)})
+    w.append(el('div','small',l.plain),f);if(l.note)w.append(el('div','small','Last time: '+l.note))
+    const go=(x,t,cls)=>btn(t,cls,()=>api('/api/loop',{name:l.name,...x}).catch(()=>{}))
+    r.style.marginTop='14px';r.append(go({on:!l.on},l.on?'Turn off':'Turn on',l.on?'':'go'),go({drop:true},'Delete',''));w.append(r);b.append(w)})
+  $('d').replaceChildren(top,b);$('dlg').className='short';if(!$('dlg').open)$('dlg').showModal()}
+
+// The one next thing, in big words. Only one at a time, the most important first.
+function next(n,run){
+  const out=S.agents.find(a=>a.is=='signin'),none=!S.agents.some(a=>a.is=='ready'||a.is=='thinking')&&!S.cloud,join=S.agents.find(a=>!a.seen&&a.is=='ready')
+  const t=!S.project?'project':out?'signin'+out.id:n?'ok'+n:none?'none':S.agents.every(a=>!a.seen)&&join&&!S.cloud?'join'+join.id:'work'+run, box=$('next')
+  if(box.dataset.t===t)return
+  box.dataset.t=t;const r=el('div','row'),say=(h,p)=>box.replaceChildren(el('h1','',h),...p?[el('p','',p)]:[],...r.children.length?[r]:[])
+  if(t=='project'){r.append(btn('Connect your project','go',project));say('Connect your project','You do this one time. Then every job opens as a thread in your Claude project.')}
+  else if(out&&t=='signin'+out.id){r.append(btn('Connect '+out.name,'go',()=>signin(out.id)));say('Connect '+out.name,'Press the button, then say yes on the page that opens.')}
+  else if(n)say(n==1?'1 thing is waiting for you':n+' things are waiting for you')
+  else if(t=='none')say('Install Claude Code or Codex','The desk needs at least one agent on this computer. Then open it again.')
+  else if(join&&t=='join'+join.id){r.append(btn('Connect '+join.name,'go',()=>signin(join.id)));say('Connect '+join.name,'You do this one time. Then tell '+join.name+' in any chat: give this to the desk.')}
+  else say('Nothing needs you',run?(run==1?'1 job is running.':run+' jobs are running.'):'')}
+
+function draw(){
+  if(held)return   // never redraw under the mouse in the middle of a drag
+  const find=$('find').value.trim().toLowerCase()
+  const tops=[...document.querySelectorAll('.list')].map(l=>l.scrollTop), at=document.activeElement?.closest?.('.card')?.dataset.id
+  $('board').replaceChildren(...COLS.map(([k,name,none,pic])=>{
+    const mine=S.cards.filter(c=>c.state==k&&(!find||(c.title+' '+c.note+' '+c.by).toLowerCase().includes(find)))
+    if(find)mine.push(...old.filter(c=>c.state==k&&!S.cards.some(x=>x.id==c.id)))
+    const col=el('section','col'), h=el('h2');col.dataset.to=k;col.setAttribute('aria-label',name)
+    h.append(icon(pic),el('span','',name),el('i','',mine.length||''),el('span','sp'))
+    if(k=='done'&&mine.length&&!find)h.append(btn('Clear','bare',()=>api('/api/clear',{}).catch(()=>{})))
+    const list=el('div','list');list.append(...mine.map(card)); if(!mine.length){const e=el('div','empty');e.append(icon(pic),find?'No match':none);list.append(e)}
+    col.ondragover=e=>{if(held&&DROPS[held.state].includes(k)){e.preventDefault();col.classList.add('over')}}
+    col.ondragleave=e=>{if(!col.contains(e.relatedTarget))col.classList.remove('over')}
+    col.ondrop=e=>{e.preventDefault();const c=held;if(c&&DROPS[c.state].includes(k))move(c,k)}
+    col.append(h,list);return col}))
+  document.querySelectorAll('.list').forEach((l,i)=>l.scrollTop=tops[i]||0)
+  if(at)document.querySelector(`.card[data-id="${at}"]`)?.focus({preventScroll:true})
+  const n=S.cards.filter(c=>c.state=='approval').length
+  document.title=(n?`(${n}) `:'')+S.app;next(n,S.cards.filter(busy).length)
+  // who is here
+  const p=(who,name,t,off,fix)=>{const e=fix?btn('','bare',fix):el('span'),w=el('div','',name);w.append(el('small','',t));e.append(face(who,off?'off':''),w);return e}
+  $('who').replaceChildren(p('you','You','My rules',0,rules),...S.agents.map(a=>{
+    const cloud=S.cloud&&a.id=='claude', app=a.is=='app', on=a.seen||cloud&&a.is!='signin', t={thinking:'Thinking',signin:'Connect',missing:'Not installed'}[a.is]||(on?'Ready':'Connect')
+    return p(a.id,a.name,t,!on||/Conn|Not/.test(t),t=='Connect'&&(app&&S.relay&&a.id=='muse'?muse:()=>signin(a.id)))}))
+  const on=S.loops.filter(l=>l.on).length,L=btn('Loops'+(on?' '+on:''),'loops',loops,'loop');$('who').append(L)
+  // the side panel
+  const side=$('side'), y=side.scrollTop, g=(h,l)=>l.length?[el('h2','',h),...l.map(thread)]:[], is=k=>S.cards.filter(c=>c.state==k)
+  side.replaceChildren(...g('Waiting for you',is('approval')),...g('Working',is('working')),...g('Done',is('done')),...g('Earlier',S.earlier));side.scrollTop=y
+}
+const ago=t=>{const m=(Date.now()/1000-t)/60;return m<1?'now':m<60?Math.floor(m)+' min':m<1440&&new Date(t*1000).getDate()==new Date().getDate()?Math.floor(m/60)+' h':day(t)}
+function thread(c){
+  const b=el('button','th '+c.state+(c.stuck?' stuck':'')), s=el('span','spin');s.style.setProperty('--at',-(Date.now()%1000)+'ms');b.type='button';b.title=c.title
+  b.append(busy(c)?s:icon(c.stuck?'x':{approval:'ask',working:'bolt',done:'tick'}[c.state]),el('span','n',c.title),el('small','',c.stuck?'Stuck':c.state=='approval'&&c.cost||ago(c.updated)))
+  b.onclick=()=>show(c.id);return b}
+
+const close=()=>btn('Close','',()=>$('dlg').close(),'x')
+async function show(id){
+  const c=get(id);if(!c)return oops('That card was cleared. Find still has it.')
+  open=id;const top=el('div','top'), acts=el('div','row acts'), go=(name,to,cls='')=>acts.append(btn(name,cls,()=>{move(c,to);$('dlg').close()}))
+  top.append(el('h2','',c.title),close())
+  if(c.link)acts.append(goer(c,c.can&&c.state=='approval'?'':'go')); if(has(c).length)acts.append(opener(c,'')); if(c.stuck)go('Try again','working'); c.state=='done'?go('Do it again','working'):go('Put in Done','done')
+  const s=el('div');s.id='steps';$('d').replaceChildren(top,acts,s)
+  if(c.state=='approval'&&c.can){const f=el('form'),t=el('input');t.placeholder=(c.asks.some(a=>a.picks.length)?'Or type':'Type')+' your answer, then press Enter';t.setAttribute('aria-label','Your answer');f.append(t);f.onsubmit=e=>{e.preventDefault();if(t.value.trim())send(c,t.value)};$('d').append(f)}
+  $('dlg').className=c.by=='Project'&&c.state!='approval'?'':'short';$('dlg').showModal();await steps(id)}
+async function steps(id){
+  if(id=='loops')return loops()
+  const c=get(id), s=$('steps');if(!c||open!=id||!s)return
+  const t=busy(c)?now(c):c.note, k=c.state+c.stuck+t+JSON.stringify(picked[id]||0), ask=questions(c,1);if(s.dataset.k==k)return   // nothing new: leave the place alone
+  const r=await api('/api/card/'+id).catch(()=>null);if(!r||open!=id)return
+  s.dataset.k=k;const said=clean(r.brief).trim(), full=c.state=='done'&&r.result||t;s.replaceChildren(...busy(c)?[bar()]:[],...ask,...ask.length?(x=>x==c.asks[0].q?[]:[el('div','small',nm(c)+' wrote: '+x)])(clean(t).replace(/\*\*/g,'').replace(/\[([^\]]*)\]\([^)]*\)/g,'$1')):t?[line(c.agent,full,c.stuck?'Stuck':'')]:[],...r.kids.map(k=>btn(nm(k)+': '+k.title,'',()=>{$('dlg').close();show(k.id)},{approval:'ask',working:'bolt',done:'tick'}[k.state])),...r.dir?[el('div','small','It works in '+r.dir)]:[],...said&&said!=c.title&&c.by!='Project'?[el('div','small',(c.by==S.owner?'You asked: ':c.by+' asked: ')+said)]:[])}
+$('dlg').onclose=()=>{open=null;hush()}
+$('dlg').onclick=e=>{if(e.target==$('dlg'))$('dlg').close()}
+
+let findT
+$('find').oninput=()=>{clearTimeout(findT);const q=$('find').value.trim();if(!q)old=[];else findT=setTimeout(()=>api('/api/find?q='+encodeURIComponent(q)).then(r=>{if(q==$('find').value.trim()){old=r;draw()}}).catch(()=>{}),200);S&&draw()}
+;(async()=>{for(let v=0;;){
+  try{S=await api('/api/state?v='+v);v=S.v;page??=S.page;const [at,...why]=(S.oops||'').split(' ');if(at>bad){if(Date.now()/1000-at<60)oops(why.join(' '));bad=+at}if(page!=S.page&&!held&&!$('dlg').open)return location.reload();draw();if(open)steps(open);await new Promise(r=>setTimeout(r,150))}
+  catch{v=0;await new Promise(r=>setTimeout(r,1500))}}})()
+</script>
+</body>
+</html>
