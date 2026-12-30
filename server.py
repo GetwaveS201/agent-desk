@@ -1212,7 +1212,7 @@ class Desk(Loops, Teams):
 
     def inbox(self):
         """Any program can add work: inbox/<name>.json {"title", "brief", "agent", "folder", "cost"}, or {"past": [...]} to hand over old threads. The clock of the loops ticks here too."""
-        code = [HERE / f for f in ("server.py", "agents.py", "loops.py", "teams.py", "team_words.py", "config.py")]
+        code = [HERE / f for f in ("server.py", "agents.py", "loops.py", "teams.py", "team_words.py", "config.py", *filter(None, [S["extra"]]))]
         born = [f.stat().st_mtime for f in code]
         while True:
             if [f.stat().st_mtime for f in code] != born and not self.busy and not self.lead_busy:   # new code landed: start again with it
