@@ -1,6 +1,6 @@
 """Writes down what the owner says to the desk, word by word while they still talk. On this computer only: the sound is never saved and never sent anywhere.
 
-A program of its own, so its memory comes back when nobody talks: server.py starts and stops it. The first time it gets what it needs into its own folder (about 450 MB, once).
+A program of its own, so its memory comes back when nobody talks: server.py starts and stops it. The first time it gets what it needs into its own folder (about 900 MB, once).
 In: one line {"bytes": n, "new": true when a talk begins, "end": true with its last piece}, then n bytes of sound (16 bit, 16000 a second, one channel). Out: one line {"text": "the new words"}.
 What it wrote stays as it is: it only adds, so the owner can fix a word above while they go on.
 """
@@ -20,8 +20,8 @@ from pathlib import Path
 PROGRAM = "2.0.4"   # sherpa-onnx, free and open
 FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
 # shortcut: English only, another one of these when someone needs another language
-MODELS = [("sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25", "0ae73a41cd51599dc7cac9ac083d9d35de53d762ca45923505fde47a3751814b"),   # the best words
-          ("sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06", "c8676e5ff9ac2a85296e53ee0fd4d5fb1db6770e7a7647166eeafe349ade6834")]   # small, for a computer that cannot keep up with it
+MODELS = [("sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25", "0ae73a41cd51599dc7cac9ac083d9d35de53d762ca45923505fde47a3751814b"),   # each word at once
+          ("sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25", "78e2b79fcf7271553a74402a76b771b09ea40117a39566a79f52235b23db6358")]   # as good, a few words at a time, a third of the work: next to a game
 RATE = 16000
 
 
@@ -60,8 +60,9 @@ def model(home: Path, name: str, sha: str) -> Path:
 
 class Ear:
     def __init__(self, sherpa, at: Path):
+        self.at = at
         part = {k: str(next(at.glob(k + "*.onnx"))) for k in ("encoder", "decoder", "joiner")}
-        self.reads = sherpa.OnlineRecognizer.from_transducer(tokens=str(at / "tokens.txt"), num_threads=2, sample_rate=RATE, feature_dim=80, decoding_method="greedy_search", **part)
+        self.reads = sherpa.OnlineRecognizer.from_transducer(tokens=str(at / "tokens.txt"), num_threads=4, sample_rate=RATE, feature_dim=80, decoding_method="greedy_search", **part)
         self.fresh()
 
     def fresh(self):
@@ -87,7 +88,17 @@ class Ear:
         at = time.perf_counter()
         self.hear([0.0] * RATE)
         self.fresh()
-        return time.perf_counter() - at < 0.9
+        return time.perf_counter() - at < 0.7
+
+
+def pick(sherpa, home: Path, ear=None) -> Ear:
+    """The best model this computer keeps up with right now. ear: the one that is loaded."""
+    for m in MODELS:
+        at = model(home, *m)
+        ear = ear if ear and ear.at == at else Ear(sherpa, at)
+        if ear.keeps_up():
+            break
+    return ear
 
 
 def main():
@@ -95,11 +106,12 @@ def main():
     home = Path(sys.argv[1])
     sherpa = program(home)
     for m in MODELS:
-        ear = Ear(sherpa, model(home, *m))
-        if ear.keeps_up():
-            break
+        model(home, *m)   # all of them now, so a later change never waits for one
+    ear, picked = pick(sherpa, home), time.time()
     while head := sys.stdin.buffer.readline():
         ask = json.loads(head)
+        if not ask["bytes"] and not ask.get("new") and not ask.get("end") and time.time() - picked > 300:   # only called to get ready: a game may have started, or ended
+            ear, picked = pick(sherpa, home, ear), time.time()
         if ask.get("new"):
             ear.fresh()
         sound = array.array("h", sys.stdin.buffer.read(ask["bytes"]))

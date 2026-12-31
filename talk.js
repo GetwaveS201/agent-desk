@@ -91,5 +91,5 @@ function end(){if(!t)return;const me=t;t=null;kept=me.text.textContent.trim();st
 $('dlg').addEventListener('close',end)
 window.talk=talk
 // The mouse comes onto the desk: get the ear ready, so the first word shows up at once
-document.documentElement.addEventListener('mouseenter',()=>{if(S?.talk)fetch('/api/hear',{method:'POST',headers:{'X-Desk':KEY}}).catch(()=>{})})
+document.documentElement.addEventListener('mouseenter',()=>{if(S?.talk&&!t)fetch('/api/hear',{method:'POST',headers:{'X-Desk':KEY}}).catch(()=>{})})
 })()

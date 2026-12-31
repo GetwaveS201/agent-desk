@@ -32,7 +32,7 @@ Then press **Connect** under each agent (or run `python3 server.py --join`). Now
 
 Put `"talk": true` in `settings.json` and start the desk again. Now there is a green **Talk** button. Press it and say what you want: the words show up **while you talk**. Check them, press **Start it**. Say "Codex, ..." first and Codex gets the job, else Claude.
 
-Your computer writes the words down itself, with a free, open speech model (NVIDIA Nemotron, run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)). The desk gets it by itself the first time (about 450 MB), after that it needs no internet. The sound is never saved or sent. It uses about 700 MB of memory, and gives it back half an hour after your last word. A computer that cannot keep up gets a smaller model by itself. English only for now.
+Your computer writes the words down itself, with a free, open speech model (NVIDIA Nemotron, run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)). The desk gets it by itself the first time (about 900 MB), after that it needs no internet. The sound is never saved or sent. It uses about 700 MB of memory, and gives it back half an hour after your last word. When your computer is busy, like next to a game, it takes a lighter model by itself: just as good, a few words at a time. English only for now.
 
 ### Tell it where your code is
 
