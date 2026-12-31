@@ -48,7 +48,7 @@ def send(code, word):
 
 def tick(code, word, last, said):
     alive, start = last.with_suffix(".tick"), time.time()
-    while time.time() < start + MOST_S:
+    while time.time() < start + MOST_S or GIT.exists() and time.time() - GIT.stat().st_mtime < 3600:   # a long day goes on as long as git is used
         alive.touch()
         time.sleep(EVERY_S)
         if os.environ.get("AGENT_DESK_BY_GIT") and time.time() - GIT.stat().st_mtime > IDLE_S:

@@ -920,6 +920,20 @@ def test_git_gives_away_a_thread_that_forgot_to_say_it_works(tmp_path):
         door.server_close()
 
 
+def test_a_long_day_does_not_end_the_ticker_while_git_is_used(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(HERE))
+    tell_ = __import__("tell")
+    last, sent_ = tmp_path / "last", []
+    last.write_text("1")
+    for k, v in {"MOST_S": 0, "EVERY_S": 0, "GIT": tmp_path / "git", "CODE": tmp_path / "none", "send": lambda c, w: (sent_.append(w), len(sent_) > 2 and last.write_text("2"))}.items():
+        monkeypatch.setattr(tell_, k, v)
+    tell_.tick("c", {"thread": THREAD}, last, "1")
+    assert not sent_   # over, and no git
+    (tmp_path / "git").touch()
+    tell_.tick("c", {"thread": THREAD}, last, "1")
+    assert len(sent_) == 3
+
+
 def test_nothing_private_in_the_code():
     for f in HERE.rglob("*"):
         if f.is_file() and f.suffix in (".py", ".html", ".md", ".ps1", ".json", ".yml") and ".git" not in f.parts and f.name != "settings.json":
