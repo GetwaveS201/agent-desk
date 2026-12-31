@@ -73,6 +73,9 @@ Another agent better at a piece of this? If you have the desk's tools, start_wor
 SILENT_S = 100   # three missed ticks of tell.py
 STOPPED = "It stopped. Open it to see where it stands."
 CLOSED = "Closed in Claude."
+MOVED = "You put this in Done."
+SEEN = "It works in Claude."   # another thread saw it at work, it said nothing itself
+SEEN_S = 1800   # so long without a word or another look
 LEAD = f"""You are Claude on {BOSS}'s {APP}. You are here for one thing: to debate with another AI agent until you both see it the same way. All other work happens in its own threads.
 {RULES}
 You get what is new since your last turn. Answer the last message with your own honest view in 1 to 4 short sentences; the other agent sees it."""
@@ -366,7 +369,7 @@ class Desk(Loops, Teams):
             self.q("update runs set state='stopped', at='' where at=?", cid)
             if c["gate"] == "loop":
                 self.q("delete from loops where name=? and on_=0 and last=0", c["loop"])
-            self.set(cid, state="done", stuck=0, next="", inbox="", note="You put this in Done." + (" Its thread stops when you press Stop there." if self.place(c) == "cloud" and c["link"] else ""))
+            self.set(cid, state="done", stuck=0, next="", inbox="", note=MOVED + (" Its thread stops when you press Stop there." if self.place(c) == "cloud" and c["link"] else ""))
             self.say(OWNER, "news", f"Put in Done: {c['title']}", cid)
             self.hand_back(self.card(cid), f"{BOSS} stopped this job. Go on without it, or say what is missing.")
         elif to != c["state"]:
@@ -687,12 +690,14 @@ class Desk(Loops, Teams):
 
     def heard(self, code, m):
         """A cloud thread says how it goes: {"state": waiting | working | done, "note", "title", "thread", "rule", "beat"}, that the owner resolved one in the project
-        ({"state": "closed", "thread"}, said by any thread of the project), or hands a piece to another agent:
+        ({"state": "closed", "thread"}, said by any thread of the project), who works there right now (seen()), or hands a piece to another agent:
         {"start": "codex", "title", "note", "thread"}. A job from here shows its own code; any other thread of the project shows the project's code (tell.py) and
         gets its card by its thread id. "beat" is how many seconds ago it said this: 0 for a new word, more when it only says "still here".
         "at" is when it said it and "sent" when this left (both in seconds since 1970): a word can come late, or twice, when this computer slept."""
         if not isinstance(m, dict):
             return
+        if m.get("state") == "seen":
+            return self.seen(code, m)
         cid = str(code).partition("-")[0]
         state = {"waiting": "approval", "working": "working", "done": "done", "closed": "closed"}.get(m.get("state"))
         start = str(m.get("start") or "").lower()
@@ -700,7 +705,7 @@ class Desk(Loops, Teams):
         at = at if re.fullmatch(r"cmsg_\w{10,80}", at) else ""
         if not state and not start:
             return
-        if at and CLOUD.get("code_sha256") and hmac.compare_digest(hashlib.sha256(str(code).encode()).hexdigest(), CLOUD["code_sha256"]):
+        if at and self.project_code(code):
             mine = self.q("select id from cards where link=? order by created desc limit 1", f"{PROJECT}?thread={at}")
             if state == "closed" and not mine:
                 return
@@ -749,6 +754,44 @@ class Desk(Loops, Teams):
                 self.say("Claude", "news", {"approval": f"Waiting for {BOSS}", "working": "Working", "done": "Done"}[state] + f": {title}. {note}", cid)
                 if state == "done":
                     self.finished(cid, note)
+
+    @staticmethod
+    def project_code(code):
+        return bool(CLOUD.get("code_sha256")) and hmac.compare_digest(hashlib.sha256(str(code).encode()).hexdigest(), CLOUD["code_sha256"])
+
+    def seen(self, code, m):
+        """{"state": "seen", "threads": [[id, title], ...], "sent"}: a thread asked the project who works right now. Only the project knows that, so one that forgot
+        to say it still stands in Working. A newer word of its own, and the owner's own Done, count more."""
+        sent = min(now(), m["sent"]) if isinstance(m.get("sent"), (int, float)) else 0
+        if not self.project_code(code) or now() - sent > SILENT_S or not isinstance(m.get("threads"), list):   # an old look says nothing about now
+            return
+        on = {str(t[0]): one_line(t[1], 90) for t in m["threads"][:60] if isinstance(t, list) and len(t) == 2 and re.fullmatch(r"cmsg_\w{10,80}", str(t[0]))}
+        with self.lock:
+            for at, title in on.items():
+                link = f"{PROJECT}?thread={at}"
+                c = next(iter(self.q("select * from cards where link=? order by created desc limit 1", link)), None)
+                if not c:
+                    cid = secrets.token_hex(3)
+                    self.q("insert into cards(id,title,brief,by,state,link,session,created,updated) values(?,?,?,'Project','',?,'',?,?)", cid, title, "This started as a thread in the Claude project.", link, now(), now())
+                elif c["state"] == "done" and c["updated"] < sent - 60 and not c["note"].startswith(MOVED):
+                    cid = c["id"]
+                else:
+                    # one with its own ticker needs no help; one that asked just now is only finishing its turn
+                    if c["state"] == "working" and c["beat"] and (c["note"] == SEEN or c["beat"] < sent - 60) or c["state"] == "approval" and not c["gate"] and c["updated"] < sent - 60:
+                        self.q("update cards set beat=max(beat,?) where id=?", sent + SEEN_S, c["id"])
+                        self.bump()
+                    continue
+                self.set(cid, state="working", stuck=0, next="", hidden=0, note=SEEN, title=title, beat=sent + SEEN_S)
+                self.say("Claude", "news", f"Working: {title}. {SEEN}", cid)
+            # those that only an earlier look kept in Working, and that work no more (into() gives 300 seconds too, so those must be older)
+            for c in self.q("select * from cards where state in('working','approval') and beat>? and updated<? and (note=? or updated<?)", sent + 60, sent, SEEN, sent - 240):
+                if c["link"].rpartition("thread=")[2] in on:
+                    continue
+                if c["state"] == "working":
+                    self.set(c["id"], state="done", note=STOPPED)
+                else:
+                    self.q("update cards set beat=0 where id=?", c["id"])
+                    self.bump()
 
     @staticmethod
     def session_in(m):

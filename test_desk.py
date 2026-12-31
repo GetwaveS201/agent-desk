@@ -665,7 +665,44 @@ def test_a_thread_resolved_in_claude_leaves_waiting(cloud):
     assert cloud.card(a)["note"] == "All fixed."
 
 
-def test_a_thread_is_asked_to_look_for_resolved_ones_only_while_others_wait(tmp_path):
+def test_a_thread_that_says_nothing_shows_because_another_one_saw_it(cloud):
+    look = lambda *on, **m: tell(cloud, "", **{"code": CODE, "state": "seen", "thread": "seen", "threads": [list(t) for t in on], "sent": time.time(), **m})   # noqa: E731
+    card = lambda at: next(iter(cloud.q("select * from cards where link like ?", f"%thread={at}")), None)   # noqa: E731
+    age = lambda s: cloud.q("update cards set beat=max(0,beat-?), updated=updated-?", s, s)   # noqa: E731
+    one, two = (THREAD, "Fix the bugs"), (THREAD + "2", "Clean the tests")
+    look(one, code="000000-" + "b" * 32), look(one, sent=time.time() - 500), look(["no id", "x"], one + ("x",))   # a stranger, an old look, junk
+    assert not card(THREAD)
+    look(one, two)
+    assert [(card(t[0])["state"], card(t[0])["title"], card(t[0])["note"]) for t in (one, two)] == [("working", t[1], cloud.module.SEEN) for t in (one, two)]
+    age(300)
+    look(one)   # the other one stopped
+    assert (card(one[0])["state"], card(two[0])["state"], card(two[0])["note"]) == ("working", "done", cloud.module.STOPPED)
+    say = lambda state, note, **m: tell(cloud, "", code=CODE, thread=THREAD, title=one[1], state=state, note=note, **m)   # noqa: E731
+    say("working", "Bug 3 of 9", beat=0)
+    look(one)
+    assert card(THREAD)["note"] == "Bug 3 of 9" and card(THREAD)["beat"] <= time.time() + 1   # its own ticker counts, so it still leaves by itself
+    say("waiting", "Which first? Red | Blue")
+    look(one)
+    assert not card(THREAD)["beat"]   # it only finishes its turn
+    age(300)
+    look(one)
+    assert card(THREAD)["state"] == "approval" and card(THREAD)["beat"] > time.time()   # the question stays, and it works
+    age(300)
+    look()
+    assert card(THREAD)["state"] == "approval" and not card(THREAD)["beat"]
+    say("done", "All fixed.")
+    look(one)
+    assert card(THREAD)["state"] == "done"
+    age(100)
+    look(one)
+    assert card(THREAD)["state"] == "working"   # new work after its last reply
+    cloud.move(card(THREAD)["id"], "done")
+    age(100)
+    look(one)
+    assert card(THREAD)["state"] == "done"   # the owner's own word stands
+
+
+def test_a_thread_is_asked_to_look_who_works_and_who_is_resolved(tmp_path):
     got = []
 
     class H(BaseHTTPRequestHandler):
@@ -682,14 +719,21 @@ def test_a_thread_is_asked_to_look_for_resolved_ones_only_while_others_wait(tmp_
     env = {**os.environ, "TMPDIR": str(tmp_path), "AGENT_DESK_STATUS": f"http://127.0.0.1:{srv.server_port}/", "AGENT_DESK_CODE": str(tmp_path / "desk.code"), "GIT_DIR": str(tmp_path / "no")}
     run = lambda *a: subprocess.run([sys.executable, str(HERE / "tell.py"), *a], env=env, capture_output=True, text=True, timeout=20).stdout  # noqa: E731
     one, two = THREAD, THREAD + "2"
-    assert "resolved" not in run("waiting", one, "Pick a look", "Red | Blue?")   # its own question
+    said = run("waiting", one, "Pick a look", "Red | Blue?")
+    assert "working" in said and "resolved" not in said   # its own question
     said = run("done", two, "Other job", "Ok")
     assert one in said and "Pick a look" in said and "since" in said and CODE not in said
     run("closed")   # looked, none is resolved: not asked again right away
     assert one not in run("done", two, "Other job", "Ok")
     os.remove(tmp_path / "desk-waiting" / "looked")
-    run("closed", one)
-    assert got[-1] == {"state": "closed", "thread": one}
+    n = len(got)
+    run("seen", THREAD + "3", "Fix it", "closed", one)
+    assert (got[n]["state"], got[n]["threads"]) == ("seen", [[THREAD + "3", "Fix it"]]) and got[-1] == {"state": "closed", "thread": one}
+    n = len(got)
+    run("seen", THREAD + "3")   # a title is missing
+    assert len(got) == n
+    run("seen")
+    assert got[-1]["threads"] == []
     os.remove(tmp_path / "desk-waiting" / "looked")
     assert "resolved" not in run("done", two, "Other job", "Ok")   # nothing waits any more
     srv.shutdown()

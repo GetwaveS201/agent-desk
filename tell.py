@@ -2,13 +2,13 @@
 
     python3 tell.py working|waiting|done <this thread's cmsg_ id> "<3 to 7 word title>" "<one plain sentence>" [<code of a job from the desk>]
     python3 tell.py start:codex          <this thread's cmsg_ id> "<3 to 7 word title>" "<the whole job>"      [<code>]
-    python3 tell.py closed               [<cmsg_ id> ...]
+    python3 tell.py seen                 [<cmsg_ id> "<title>" ...] [closed <cmsg_ id> ...]
 
 "waiting": the sentence is all the owner reads, answered right on the desk. One short question a line, each ending in "?", with its answers as buttons after
 it:  "Which look next? Red | Blue". The answer comes back as a message. A yes to money or deleting still has to be given in the thread itself.
 "start:<agent>": that agent (codex, muse, antigravity, ...) does the job on the owner's computer. Its result comes back into this thread as a message.
-"closed": the owner resolved these threads in the project, so their cards leave the desk's Waiting box. Only the project knows that, and only a thread can ask it:
-when other threads wait on the desk, this prints which ones and what to look up. No ids = looked, none is resolved.
+"seen": the other threads that work right now, so one that forgot to say so shows on the desk too. "closed": the owner resolved these in the project, so their cards
+leave the desk's Waiting box. Only the project knows both, and only a thread can ask it: every few minutes this prints what to look up.
 "working" also leaves a small ticker behind that says "still here" every 30 seconds. It dies with the thread's machine soon after the thread stops, so
 a thread that forgets to say "done" still leaves the Working box by itself. "waiting" and "done" stop the ticker.
 A thread that goes on and forgets to say "working" shows up all the same: a small git hook in its own cloud copy of the repo (never on the owner's computer, never over
@@ -33,11 +33,11 @@ S = json.loads(_FILE.read_text(encoding="utf-8")) if _FILE.exists() else {}
 URL = os.environ.get("AGENT_DESK_STATUS") or S.get("door", "") + "-status/"
 CODE = Path(os.environ.get("AGENT_DESK_CODE") or S.get("claude_project", {}).get("code_file", "desk.code"))
 WAITS = CODE.parent / "desk-waiting"   # one small file for each thread that waits for the owner, seen by every thread of the project
-LOOK_S = 600                           # the project is asked at most this often
+LOOK_S = 180                           # the project is asked at most this often
 RETELL_S, KEEP_S = 300, 24 * 3600      # words the desk may have missed are said again this often, for this long
 GIT = Path(tempfile.gettempdir()) / "agent-desk-git"   # touched when the thread uses git
 IDLE_S = 600                           # no git for this long: a thread that only git gave away has stopped
-SETTLE_S = float(os.environ.get("AGENT_DESK_SETTLE") or 300)   # git right after "waiting" or "done" is only tidying up
+SETTLE_S = float(os.environ.get("AGENT_DESK_SETTLE") or 60)   # git right after "waiting" or "done" is only tidying up
 EVERY_S = float(os.environ.get("AGENT_DESK_EVERY") or 30)
 MOST_S = 8 * 3600
 
@@ -123,13 +123,17 @@ def again():
     ticker(argv, said, **({} if argv[0] == "working" else {"AGENT_DESK_BY_GIT": "1"}))   # a question stays a question, and it works too
 
 
-def closed(ids):
-    if not all(re.fullmatch(r"cmsg_\w{10,80}", i) for i in ids):
+def looked(args):
+    cut = args.index("closed") if "closed" in args else len(args)
+    on, ids = [list(p) for p in zip(args[1:cut:2], args[2:cut:2])], args[cut + 1:]
+    if args[:1] == ["seen"] and cut % 2 == 0 or not all(re.fullmatch(r"cmsg_\w{10,80}", i) for i in [*ids, *(p[0] for p in on)]):
         sys.exit(__doc__)
     code = ""
     try:
         code = CODE.read_text().strip()
         WAITS.mkdir(exist_ok=True)
+        if args[0] == "seen":
+            send(code, {"state": "seen", "thread": "seen", "threads": on, "sent": time.time()})
         for i in ids:
             send(code, {"state": "closed", "thread": i})
             (WAITS / i).unlink(missing_ok=True)
@@ -141,7 +145,7 @@ def closed(ids):
 
 
 def others(do, thread, title):
-    """Keep who waits for the owner, and say when it is time to look if some of them were resolved in the project."""
+    """Keep who waits for the owner, and say when it is time to look in the project: who works, and who of those that wait was resolved."""
     if not CODE.exists():
         return
     WAITS.mkdir(exist_ok=True)
@@ -153,18 +157,20 @@ def others(do, thread, title):
     looked = WAITS / "looked"
     at = float(looked.read_text()) if looked.exists() else 0
     wait = [f for f in WAITS.glob("cmsg_*") if f != mine]
-    if not wait or time.time() - at < LOOK_S:
+    if time.time() - at < LOOK_S:
         return
-    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(at, min(f.stat().st_mtime for f in wait)) - 120))
-    print(f"One quick look for the owner, so nothing already closed keeps waiting on the desk. Call list_threads with state \"done\" and since \"{since}\". These wait on the desk:")
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(min([time.time() - 3600, *(max(at, f.stat().st_mtime) for f in wait)]) - 120))
+    print(f"One quick look for the owner, so the desk shows every thread that works and nothing already closed. Call list_threads with limit 40 and since \"{since}\". Then run:")
+    print(f"python3 {sys.argv[0]} seen <id> \"<title>\" <id> \"<title>\" ...   every other thread it shows with state \"working\" (none = nothing after seen)")
+    if wait:
+        print("and in the same line, at the end: closed <id> ...   those of these that it shows with \"resolved\": true (none = leave closed out)")
     for f in wait:
         print(" ", f.name, f.read_text())
-    print(f"Then run: python3 {sys.argv[0]} closed <the ids from here that it shows with \"resolved\": true>   (none = no ids)")
 
 
 def main():
-    if sys.argv[1:2] == ["closed"]:
-        return closed(sys.argv[2:])
+    if sys.argv[1:2] in (["seen"], ["closed"]):
+        return looked(sys.argv[1:])
     if sys.argv[1:] == ["again"]:
         return again()
     do, _, agent = (sys.argv[1] if len(sys.argv) > 1 else "").partition(":")

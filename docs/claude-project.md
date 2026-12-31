@@ -21,9 +21,11 @@ By default Claude works on your computer, through Claude Code. If you use a [cla
 4. Start the desk, press *Connect your project*, and paste the token.
 5. Put `tell.py` and this `settings.json` in the repo your project works in, and add this to its `CLAUDE.md`:
 
-> Run `python3 tell.py working <this thread's cmsg_ id> "<title>" "<one plain sentence>"` when you start, `waiting` right before you ask me something (only the question, then its answers: "Which look? Red | Blue") and `done` right before your last reply. To give a piece to another agent: `python3 tell.py start:codex <this thread's cmsg_ id> "<title>" "<the whole job>"`, then end your turn. Its result comes back here as a message. When `tell.py` asks for a quick look at which threads are resolved, do it (`list_threads`, then `python3 tell.py closed <ids>`).
+> Run `python3 tell.py working <this thread's cmsg_ id> "<title>" "<one plain sentence>"` when you start, `waiting` right before you ask me something (only the question, then its answers: "Which look? Red | Blue") and `done` right before your last reply. To give a piece to another agent: `python3 tell.py start:codex <this thread's cmsg_ id> "<title>" "<the whole job>"`, then end your turn. Its result comes back here as a message. Say `working` first on every new message of mine. When `tell.py` asks for a quick look, always do it (`list_threads`, then the line it prints).
 
-A thread you resolve in the project leaves *Waiting for you* this way. claude.ai tells nobody outside the project that a thread was resolved, so the next thread that talks to the desk looks it up, at most every 10 minutes and only while something waits.
+A thread you resolve in the project leaves *Waiting for you* this way. claude.ai tells nobody outside the project that a thread was resolved, so the next thread that talks to the desk looks it up, at most every 3 minutes.
+
+The same look says which other threads work right now (`tell.py seen`). So a thread that forgot to say `working`, or runs in one very long turn, still stands in *Working*.
 
 A thread that works on without saying so shows up anyway. The first time a thread runs `tell.py`, it puts a small git hook (`reference-transaction`) in its own cloud copy of the repo, unless there is one already. When the thread uses git after it said `waiting` or `done`, the desk hears that it works. If a question of it still waits, it stands in both boxes. A thread that never uses git has to say `working` itself. What the desk missed while your computer slept is said again by the next thread that works.
 
