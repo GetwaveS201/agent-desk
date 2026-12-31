@@ -22,6 +22,7 @@ DEFAULTS = {
     "max_minutes": 60,                # one turn of one agent
     "team": {"at_once": 4, "now": 80, "week": 70},   # teams: turns at the same time, and they rest when this much (percent) of your plan's 5 hours or week is used, so the rest is yours
     "helpers_answer": False,          # may an agent answer a waiting card for you? Never money or deleting
+    "closed": [],                     # places a debate may never read, as part of a path or an address, like "/.ssh" or "127.0.0.1:9000"
     "keep_env": [],                   # names of environment keys an agent may see, like ANTHROPIC_API_KEY. Using a key costs money per use
     "memory": True,                   # the shared notes (memory/*.md)
     "rules_file": "rules.md",

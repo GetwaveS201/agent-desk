@@ -9,6 +9,7 @@ import config
 RULES = [
     (rf"(127\.0\.0\.1|localhost):{config.PORT}|{re.escape("/".join(config.HOME.parts[-2:]))}|desk\.db|(door|project|helper)\.key", "The desk's own files stay closed. Use your desk tools."),
     (r"(^|[\\/\s\"'=])\.env(?!\.example)(\.\w+)?\b|\.credentials\.json", "Files with keys stay closed."),
+    *((re.escape(place), "That place stays closed.") for place in config.S["closed"]),
 ]
 
 

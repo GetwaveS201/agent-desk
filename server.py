@@ -792,7 +792,7 @@ class Desk(Loops, Teams):
             self.q("update cards set beat=max(beat,?) where id=?", sent, cid)
             if c["state"] == "approval" and c["beat"] < now() - SILENT_S:   # it asks and works on: the page shows it in both boxes
                 self.bump()
-        if c["state"] and at_ < c["updated"]:   # nothing new, or the owner or the thread moved it since
+        if c["state"] and (at_ < c["updated"] or "at" in m and at_ == c["said"]):   # nothing new, or the owner or the thread moved it since
             if c["note"] != STOPPED or not live and at_ <= c["said"] + 5:
                 return
             if state == "approval" and at_ <= c["said"] + 5:   # that question has its answer, and it works on
@@ -800,6 +800,7 @@ class Desk(Loops, Teams):
         with self.lock:   # done and handed back in one go
             self.set(cid, state=state, stuck=0, next="", note=note, title=title, link=f"{PROJECT}?thread={at}" if at else c["link"], session=self.session_in(m) or c["session"],
                      hidden=c["hidden"] if state == "done" else 0, beat=sent if live else 0, said=at_)
+            self.q("update cards set updated=? where id=?", at_, cid)   # its own clock, not when the word got here: its next word may be a second behind this one
             if m.get("rule") and c["by"] == OWNER:   # another agent never sets the owner's rules
                 self.learn(str(m["rule"]))
             if state != c["state"]:

@@ -629,6 +629,18 @@ def test_a_word_that_comes_late_or_twice_counts_once(cloud):
     assert cloud.card(a)["note"].startswith("You put this in Done")
 
 
+def test_a_quick_next_word_counts_when_the_first_came_late(cloud):
+    a, t = cloud.start_work("Muse", "Job"), time.time() + 5
+    sent(cloud, a)
+    cloud.q("update cards set updated=updated-60")
+    say = lambda state, at: tell(cloud, a, state=state, note=state, at=at, thread=THREAD)   # noqa: E731
+    say("working", t - 8)   # said 3 seconds ago, here now
+    say("done", t - 7)
+    assert cloud.card(a)["state"] == "done"
+    say("working", t - 8)   # the older one again
+    assert cloud.card(a)["state"] == "done"
+
+
 def test_a_thread_that_asks_and_works_on_shows_in_both_boxes(cloud):
     a = cloud.start_work("Muse", "Job")
     sent(cloud, a)
@@ -827,8 +839,10 @@ def test_nobody_else_gets_in(desk):
         assert (desk.module.HOME / "helper.key").stat().st_mode & 0o077 == 0
 
 
-def test_guard_keeps_keys_closed(desk):
-    guard = importlib.import_module("guard")
+def test_guard_keeps_keys_closed(desk, monkeypatch):
+    monkeypatch.setitem(importlib.import_module("config").S, "closed", ["127.0.0.1:9000", "/.private"])
+    guard = importlib.reload(importlib.import_module("guard"))
+    assert guard.refused("WebFetch", {"url": "http://127.0.0.1:9000/api"}) and guard.refused("Read", {"file_path": "C:\\me\\.private\\a.db"})
     home = desk.module.HOME
     for bad in (home / "desk.db", home / "rules.md", "/x/.env", "C:\\me\\.env.local", "/y/door.key"):
         assert guard.refused("Read", {"file_path": str(bad)}), bad
