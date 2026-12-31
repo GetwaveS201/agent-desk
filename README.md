@@ -7,6 +7,7 @@ One screen over all your AI agents. **Claude, Codex, Muse, Antigravity, or any o
 - **Talk to one agent, use them all.** Say to Claude: "have Codex write the tests, and let Muse try it like a customer." Each piece opens as its own thread. The results come back into Claude's thread by themselves.
 - **It works both ways.** Codex can give work to Claude the same way, and so can every other agent.
 - **Loops.** "When Codex ships a feature, Claude reviews it, Codex fixes it, Muse tries it." It runs every time, until you turn it off.
+- **Talk.** Press one button and say what you want. It opens a job for the agent you name. Your voice stays on your computer.
 - **Teams.** Give a hard goal. A group of agents tries ideas against each other, round after round, until it is good or you press Stop. You watch it live.
 - **You press buttons.** A question shows up as a card with its answers on it. Money and deleting are always your own press.
 - **It is yours.** It runs on your computer. No account, no tracking, nothing to install but Python. Your agents use the logins they already have.
@@ -26,6 +27,14 @@ On Windows it is `py -3.12 server.py --open`. To get an icon on your desktop and
 Then press **Connect** under each agent (or run `python3 server.py --join`). Now start a **new** chat with any of them and say:
 
 > Look at the desk. Give Codex this job: write tests for login.py.
+
+### Talk instead of type
+
+```
+python3 -m pip install faster-whisper
+```
+
+Start the desk again and there is a green **Talk** button. Press it, say what you want, check the words, press **Start it**. Say "Codex, ..." first and Codex gets the job, else Claude. The first time it loads its speech model (about 480 MB). After that it needs no internet: your computer writes the words down itself, the sound is never saved or sent. English only for now.
 
 ### Tell it where your code is
 
@@ -147,6 +156,7 @@ Python's standard library and one web page, no build step.
 | `server.py` | the cards, handing work over, the tools agents get, the page's own calls |
 | `agents.py` | how each agent is started and read, and the copies of your code |
 | `loops.py` | loops and their limits |
+| `ear.py`, `talk.js` | the Talk button |
 | `teams.py`, `team_words.py` | teams, and every word they are told |
 | `bridge.py` | the MCP server your agents connect to |
 | `page.html`, `teams.js`, `teams.css` | the screen |

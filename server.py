@@ -88,6 +88,57 @@ def one_line(s, n=160) -> str:
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def short_title(said: str) -> str:
+    """A few words for the card, out of a job that was said out loud. The thread gives it a better name once it has read it."""
+    names = "|".join(re.escape(a["name"]) for a in AGENTS.values())
+    words = re.sub(rf"^(?:(?:(?:ask|tell|have|get|let) (?:{names})(?: to)?|(?:{names})(?=,)|okay|ok|so|um+|uh+|hey|please|alright|all right|well|like|now|can you|could you|i want you to|i need you to|i would like you to|i'd like you to|i want to|let's|go ahead and)\b[\s,.]*)+", "", one_line(said, 400), flags=re.I)
+    first = re.split(r"(?<=[\w)])[.?!](?:\s|$)", words or said, maxsplit=1)[0].split()
+    name = " ".join(first[:12])[:80].rstrip(",;: ")
+    return name[:1].upper() + name[1:]
+
+
+class Ear:
+    """The Talk button: ear.py writes down what the owner says. It stays for a few minutes after the last word, then its memory is free again."""
+    STAY_S, FIRST_S, MOST_S = 300, 900, 90   # the first time it may have to load its model
+
+    def __init__(self):
+        self.can = importlib.util.find_spec("faster_whisper") is not None
+        self.cmd = [sys.executable, str(HERE / "ear.py"), ", ".join(a["name"] for a in AGENTS.values())]
+        self.lock, self.p, self.timer = threading.Lock(), None, None
+
+    def hear(self, sound: bytes, before="") -> str:
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            new = not self.p or self.p.poll() is not None
+            if new:
+                low = {"creationflags": QUIET["creationflags"] | 0x4000} if WIN else {}   # below normal: what the owner does on this computer goes first
+                self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **low)
+            p = self.p
+            late = threading.Timer(self.FIRST_S if new else self.MOST_S, p.kill)
+            late.daemon = True
+            late.start()
+            try:
+                p.stdin.write(json.dumps({"bytes": len(sound), "before": before}).encode() + b"\n" + sound)
+                p.stdin.flush()
+                return json.loads(p.stdout.readline())["text"]
+            except (OSError, ValueError):
+                p.kill()
+                raise ValueError("It could not hear you just now. Try again.") from None
+            finally:
+                late.cancel()
+                self.timer = threading.Timer(self.STAY_S, self.rest, [p])
+                self.timer.daemon = True
+                self.timer.start()
+
+    def rest(self, p):
+        with self.lock:
+            if self.p is p:
+                self.p = None
+                p.stdin.close()
+                p.wait(20)
+
+
 def in_front(exe: str) -> None:
     """Windows keeps a window that another program opens behind yours (its icon only blinks), so bring it up ourselves."""
     import ctypes
@@ -187,6 +238,7 @@ class Desk(Loops, Teams):
         self.tickets: dict[str, float] = {}
         self.again = False
         self.lead_busy = self.lead_again = self.agreed = False
+        self.ear = Ear()
         self.signed = {k: "ready" for k in AGENTS}   # ready | signin | missing | app
         self.last_git: dict[str, float] = {}
         self.door_ok = False
@@ -1306,7 +1358,7 @@ class Desk(Loops, Teams):
                 f["step"] = steps[f["id"]]
         return {"v": self.v, "app": APP, "owner": OWNER, "cards": cards, "earlier": [face(c) for c in self.q("select * from cards where hidden=1 and gate<>'loop' order by updated desc limit 40")],
                 "agents": [{"id": k, "name": a["name"], "color": a["color"], "is": "thinking" if k == "claude" and self.lead_busy else self.signed[k], "seen": float(self.kv(f"{k}-seen") or self.kv(f"joined-{k}") or 0)} for k, a in AGENTS.items()],
-                "loops": self.loops(), "teams": self.teams_short(), "folders": [k for k, f in self.folders.items() if (f / ".git").exists()], "cloud": bool(PROJECT), "project": bool(self.project_key()) or not PROJECT, "oops": self.kv("oops"), "page": max((HERE / f).stat().st_mtime for f in ("page.html", "teams.js", "teams.css")), "door": self.door_ok, "relay": DOOR}
+                "loops": self.loops(), "teams": self.teams_short(), "folders": [k for k, f in self.folders.items() if (f / ".git").exists()], "cloud": bool(PROJECT), "project": bool(self.project_key()) or not PROJECT, "oops": self.kv("oops"), "page": max((HERE / f).stat().st_mtime for f in ("page.html", "talk.js", "teams.js", "teams.css")), "door": self.door_ok, "relay": DOOR, "talk": self.ear.can}
 
     def link(self, c):
         """Where a card opens: its thread in the agent's own app."""
@@ -1400,7 +1452,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/manifest.json":
             return self.send(200, {"name": APP, "short_name": APP, "start_url": "/", "display": "standalone", "background_color": "#fbfbf8", "theme_color": "#fbfbf8",
                                    "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}]}, "application/manifest+json")
-        kind = {"/icon.png": "image/png", "/lexend.woff2": "font/woff2", "/teams.js": "text/javascript; charset=utf-8", "/teams.css": "text/css; charset=utf-8"}.get(path)
+        kind = {"/icon.png": "image/png", "/lexend.woff2": "font/woff2", "/teams.js": "text/javascript; charset=utf-8", "/talk.js": "text/javascript; charset=utf-8", "/teams.css": "text/css; charset=utf-8"}.get(path)
         if kind:
             return self.send(200, (HERE / path[1:]).read_bytes(), kind)
         if self.headers.get("X-Desk") != d.page_key:
@@ -1440,8 +1492,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         d, path = self.desk, self.path
         n = int(self.headers.get("Content-Length") or 0)
-        if not self.ours() or n > (16_000_000 if path.startswith("/api/team/file") and self.headers.get("X-Desk") == d.page_key else 500_000):
+        if not self.ours() or n > (16_000_000 if path.startswith("/api/team/file") and self.headers.get("X-Desk") == d.page_key else 1_000_000 if path.startswith("/api/hear?") else 500_000):
             return self.send(403, {"error": "no"})
+        if path.startswith("/api/hear?"):   # a piece of what the owner says; an empty one only wakes the ear
+            if self.headers.get("X-Desk") != d.page_key:
+                return self.send(403, {"error": "reload"})
+            try:
+                return self.send(200, {"text": d.ear.hear(self.rfile.read(n), urllib.parse.parse_qs(path.partition("?")[2]).get("before", [""])[0])})
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
         if path.startswith("/api/team/file?") and self.headers.get("X-Desk") == d.page_key:
             at = urllib.parse.parse_qs(path.partition("?")[2])
             try:
@@ -1475,6 +1534,9 @@ class Handler(BaseHTTPRequestHandler):
                 d.open(d.card(body["card"])) if body.get("card") else show(f"https://claude.ai/code/routines/{CLOUD.get('task', '')}")
             elif path == "/api/answer":
                 d.answer(body["card"], dict(body.get("picks") or {}), body.get("text") or "")
+            elif path == "/api/start":   # Talk: a job the owner said out loud
+                text = str(body.get("text") or "").strip()
+                d.start_work(OWNER, short_title(text), text + "\n\n(This was said out loud and written down by a computer, so a word can be wrong. Take the one that makes sense.)", agent=body.get("agent"))
             elif path == "/api/show":   # Open, on a card: only files the thread already showed
                 for f in d.card(body["card"])["files"].split("\n"):
                     if not Path(f).is_file():

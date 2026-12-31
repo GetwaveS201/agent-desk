@@ -95,6 +95,12 @@ dialog::backdrop{background:#0b1020a6}
 #d form{padding:14px 28px 26px;display:flex;gap:10px;align-items:stretch}#d form.new{flex-direction:column}
 #d .step form{padding:0}
 #d form.new button{align-self:flex-start;min-height:58px;padding:0 34px}
+/* Talk */
+.said{width:100%;min-height:150px;max-height:46dvh;overflow-y:auto;font-size:26px;line-height:1.5;font-weight:500;border-radius:18px;padding:4px 6px;white-space:pre-wrap;overflow-wrap:anywhere;outline-offset:4px}
+.said.writes::after{content:" …";color:var(--soft)}.said:empty:not(.writes)::before{content:"Just say it, like you would to a friend.";color:var(--soft);font-weight:400}
+.mic{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--field);color:var(--soft)}.mic.on{background:var(--go);color:var(--goT);box-shadow:0 0 0 calc(var(--v,0)*11px) color-mix(in srgb,var(--go) 30%,transparent);transition:box-shadow .1s}
+#d .top:has(.mic){align-items:center}.talk .acts{padding-bottom:28px!important}.talk .acts .go{min-height:62px;padding:0 34px;font-size:20px}
+#who .talkb{background:var(--go);color:var(--goT);padding:8px 20px;min-height:52px;border-radius:16px;font-size:18px;font-weight:700}
 #err{position:fixed;left:50%;top:22px;transform:translateX(-50%);background:var(--bad);color:var(--bg);padding:14px 24px;border-radius:18px;max-width:90vw;font-weight:600;z-index:9}
 @media(prefers-reduced-motion:reduce){.bar::after{animation:none;width:100%}.spin{animation:none}}
 </style>
@@ -252,6 +258,7 @@ function draw(){
   $('who').replaceChildren(p('you','You','My rules',0,rules),...S.agents.map(a=>{
     const cloud=S.cloud&&a.id=='claude', app=a.is=='app', on=a.seen||cloud&&a.is!='signin', t={thinking:'Thinking',signin:'Connect',missing:'Not installed'}[a.is]||(on?'Ready':'Connect')
     return p(a.id,a.name,t,!on||/Conn|Not/.test(t),t=='Connect'&&(app&&S.relay&&a.id=='muse'?muse:()=>signin(a.id)))}))
+  if(S.talk){const b=btn('Talk','go talkb',()=>talk(),'mic');b.title='Say a job out loud';$('who').prepend(b)}
   const on=S.loops.filter(l=>l.on).length,L=btn('Loops'+(on?' '+on:''),'loops',loops,'loop');$('who').append(L,btn('Teams'+(S.teams.filter(t=>t.state=='on'||t.state=='rest').length?' '+S.teams.filter(t=>t.state=='on'||t.state=='rest').length:''),'loops',()=>teams(),'team'))
   // the side panel
   const side=$('side'), y=side.scrollTop, g=(h,l)=>l.length?[el('h2','',h),...l.map(thread)]:[], is=box
@@ -283,6 +290,7 @@ $('dlg').onclose=()=>{open=null;hush()}
 $('dlg').onclick=e=>{if(e.target==$('dlg'))$('dlg').close()}
 
 </script>
+<script src="/talk.js"></script>
 <script src="/teams.js"></script>
 <script>
 let findT

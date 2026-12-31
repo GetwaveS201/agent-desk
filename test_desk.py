@@ -983,3 +983,49 @@ def test_nothing_private_in_the_code():
         if f.is_file() and f.suffix in (".py", ".html", ".md", ".ps1", ".json", ".yml") and ".git" not in f.parts and f.name != "settings.json":
             t = f.read_text(encoding="utf-8")
             assert not re.search(r"sk-ant-(?!test)[\w]{8}|trig_0\w{10}|chan_0[2-9]\w{8}|[A-Z]:\\+Users\\+(?!me\b)\w", t), f
+
+
+FAKE_EAR = """import json, sys
+while head := sys.stdin.buffer.readline():
+    ask = json.loads(head)
+    sound = sys.stdin.buffer.read(ask["bytes"])
+    if sound == b"crash!":
+        sys.exit(1)
+    print(json.dumps({"text": f"{len(sound)} after [{ask['before']}]" if sound else ""}), flush=True)
+"""
+
+
+def press(d, path, body, key=None):
+    r = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", body, {"X-Desk": d.page_key if key is None else key})
+    try:
+        with urllib.request.urlopen(r, timeout=20) as got:
+            return got.status, json.loads(got.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_talk_writes_down_and_starts_a_job(desk, tmp_path):
+    (tmp_path / "ear.py").write_text(FAKE_EAR)
+    desk.ear.cmd = [sys.executable, str(tmp_path / "ear.py")]
+    assert press(desk, "/api/hear?before=", b"") == (200, {"text": ""})   # wakes it
+    ear = desk.ear.p
+    assert press(desk, "/api/hear?before=fix%20the", b"\n\0\n\0") == (200, {"text": "4 after [fix the]"})
+    assert desk.ear.p is ear                                            # the same one, its model is loaded once
+    assert press(desk, "/api/hear?before=", b"\0\0", "wrong")[0] == 403   # only the desk's own page
+    assert press(desk, "/api/hear?before=", b"crash!")[0] == 400
+    assert press(desk, "/api/hear?before=", b"\0\0") == (200, {"text": "2 after []"})   # it comes back by itself
+    ear = desk.ear.p
+    desk.ear.rest(ear)
+    assert ear.poll() is not None and desk.ear.p is None                # nobody talks: its memory is free again
+
+    assert press(desk, "/api/start", json.dumps({"text": "Okay, so um, can you make the export faster? It takes forever.", "agent": "codex"}).encode())[0] == 200
+    c = desk.q("select * from cards order by rowid desc limit 1")[0]
+    assert (c["title"], c["agent"], c["by"]) == ("Make the export faster", "codex", desk.module.OWNER)
+    assert "It takes forever." in c["brief"] and "said out loud" in c["brief"]
+    assert press(desk, "/api/start", b'{"text": "  ", "agent": "codex"}')[0] == 400
+
+
+def test_a_said_job_gets_a_short_name(desk):
+    for said, name in {"Codex, review the login page.": "Review the login page", "Ask Codex to check the prices": "Check the prices", "fix it": "Fix it",
+                       "Muse is broken, fix it.": "Muse is broken, fix it", "Okay.": "Okay"}.items():
+        assert desk.module.short_title(said) == name
