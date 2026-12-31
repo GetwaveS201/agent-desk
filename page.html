@@ -149,6 +149,8 @@ function questions(c,big){
     a.picks.forEach(x=>{const b=btn(x,mine[i]==x?'on':'',()=>{mine[i]=x;c.asks.every((y,j)=>mine[j]||y.own&&c.place=='cloud')?send(c,''):(draw(),open==c.id&&steps(c.id))});b.setAttribute('aria-pressed',mine[i]==x);p.append(b)})
     if(!p.children.length&&!big)p.append(btn('Answer','go',()=>show(c.id)))
     w.append(p);return w})}
+// A thread that asks and works on meanwhile stands in both boxes: its question in Waiting, and that it works in Working.
+const box=k=>S.cards.flatMap(c=>c.state==k?[c]:k=='working'&&c.also?[{...c,state:k,note:'It works on while its question waits for you.'}]:[])
 const busy=c=>c.state=='working'&&!c.stuck, now=c=>c.next!='go'?clean(c.note).replace(/\*\*/g,'')||nm(c)+' has it':c.place!='cloud'?'Starting':S.project?'Opening in your project':'Waiting for the key'
 // Listen: Windows' own voice reads it out. Press again to stop.
 const hush=()=>{speechSynthesis.cancel();talking=null;document.querySelectorAll('.listen').forEach(paint)}
@@ -231,7 +233,7 @@ function draw(){
   const find=$('find').value.trim().toLowerCase()
   const tops=[...document.querySelectorAll('.list')].map(l=>l.scrollTop), at=document.activeElement?.closest?.('.card')?.dataset.id
   $('board').replaceChildren(...COLS.map(([k,name,none,pic])=>{
-    const mine=S.cards.filter(c=>c.state==k&&(!find||(c.title+' '+c.note+' '+c.by).toLowerCase().includes(find)))
+    const mine=box(k).filter(c=>(!find||(c.title+' '+c.note+' '+c.by).toLowerCase().includes(find)))
     if(find)mine.push(...old.filter(c=>c.state==k&&!S.cards.some(x=>x.id==c.id)))
     const col=el('section','col'), h=el('h2');col.dataset.to=k;col.setAttribute('aria-label',name)
     h.append(icon(pic),el('span','',name),el('i','',mine.length||''),el('span','sp'))
@@ -244,7 +246,7 @@ function draw(){
   document.querySelectorAll('.list').forEach((l,i)=>l.scrollTop=tops[i]||0)
   if(at)document.querySelector(`.card[data-id="${at}"]`)?.focus({preventScroll:true})
   const n=S.cards.filter(c=>c.state=='approval').length
-  document.title=(n?`(${n}) `:'')+S.app;next(n,S.cards.filter(busy).length)
+  document.title=(n?`(${n}) `:'')+S.app;next(n,box('working').filter(busy).length)
   // who is here
   const p=(who,name,t,off,fix)=>{const e=fix?btn('','bare',fix):el('span'),w=el('div','',name);w.append(el('small','',t));e.append(face(who,off?'off':''),w);return e}
   $('who').replaceChildren(p('you','You','My rules',0,rules),...S.agents.map(a=>{
@@ -252,7 +254,7 @@ function draw(){
     return p(a.id,a.name,t,!on||/Conn|Not/.test(t),t=='Connect'&&(app&&S.relay&&a.id=='muse'?muse:()=>signin(a.id)))}))
   const on=S.loops.filter(l=>l.on).length,L=btn('Loops'+(on?' '+on:''),'loops',loops,'loop');$('who').append(L,btn('Teams'+(S.teams.filter(t=>t.state=='on'||t.state=='rest').length?' '+S.teams.filter(t=>t.state=='on'||t.state=='rest').length:''),'loops',()=>teams(),'team'))
   // the side panel
-  const side=$('side'), y=side.scrollTop, g=(h,l)=>l.length?[el('h2','',h),...l.map(thread)]:[], is=k=>S.cards.filter(c=>c.state==k)
+  const side=$('side'), y=side.scrollTop, g=(h,l)=>l.length?[el('h2','',h),...l.map(thread)]:[], is=box
   side.replaceChildren(...g('Waiting for you',is('approval')),...g('Working',is('working')),...g('Done',is('done')),...g('Earlier',S.earlier));side.scrollTop=y
 }
 const ago=t=>{const m=(Date.now()/1000-t)/60;return m<1?'now':m<60?Math.floor(m)+' min':m<1440&&new Date(t*1000).getDate()==new Date().getDate()?Math.floor(m/60)+' h':day(t)}

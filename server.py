@@ -201,7 +201,7 @@ class Desk(Loops, Teams):
           create table if not exists runs(id text primary key, loop text, spec text, card text, folder text, dir text default '', about text, state text, step int default 0, round int default 1,
             at text default '', cards text default '{}', said text default '[]', started real);""")
         for col, kind in (("files", "text default ''"), ("link", "text default ''"), ("beat", "real default 0"), ("agent", "text default 'claude'"), ("parent", "text default ''"),
-                          ("folder", "text default ''"), ("dir", "text default ''"), ("inbox", "text default ''"), ("loop", "text default ''"), ("gate", "text default ''")):
+                          ("folder", "text default ''"), ("dir", "text default ''"), ("inbox", "text default ''"), ("loop", "text default ''"), ("gate", "text default ''"), ("said", "real default 0")):
             if col not in [c["name"] for c in self.q("pragma table_info(cards)")]:
                 self.db.execute(f"alter table cards add column {col} {kind}")
         if PROJECT:
@@ -689,7 +689,8 @@ class Desk(Loops, Teams):
         """A cloud thread says how it goes: {"state": waiting | working | done, "note", "title", "thread", "rule", "beat"}, that the owner resolved one in the project
         ({"state": "closed", "thread"}, said by any thread of the project), or hands a piece to another agent:
         {"start": "codex", "title", "note", "thread"}. A job from here shows its own code; any other thread of the project shows the project's code (tell.py) and
-        gets its card by its thread id. "beat" is how many seconds ago it said this: 0 for a new word, more when it only says "still here"."""
+        gets its card by its thread id. "beat" is how many seconds ago it said this: 0 for a new word, more when it only says "still here".
+        "at" is when it said it and "sent" when this left (both in seconds since 1970): a word can come late, or twice, when this computer slept."""
         if not isinstance(m, dict):
             return
         cid = str(code).partition("-")[0]
@@ -727,14 +728,21 @@ class Desk(Loops, Teams):
             return
         note = one_line(m.get("note"), 400) if state != "approval" else str(m.get("note") or "").strip()[:1500]
         title = one_line(m.get("title"), 90) or c["title"]
-        beat = m.get("beat") if state == "working" and isinstance(m.get("beat"), (int, float)) else None
-        if beat is not None:
-            self.q("update cards set beat=? where id=?", now(), cid)
-            if c["state"] and c["note"] != STOPPED and now() - beat < c["updated"]:   # nothing new, or the owner or the thread moved it since
+        num = lambda k, other: min(now(), m[k]) if isinstance(m.get(k), (int, float)) else other   # noqa: E731
+        live = state != "done" and num("beat", None) is not None
+        sent, at_ = num("sent", now()), num("at", now() - (m["beat"] if live else 0))
+        if live:
+            self.q("update cards set beat=max(beat,?) where id=?", sent, cid)
+            if c["state"] == "approval" and c["beat"] < now() - SILENT_S:   # it asks and works on: the page shows it in both boxes
+                self.bump()
+        if c["state"] and at_ < c["updated"]:   # nothing new, or the owner or the thread moved it since
+            if c["note"] != STOPPED or not live and at_ <= c["said"] + 5:
                 return
+            if state == "approval" and at_ <= c["said"] + 5:   # that question has its answer, and it works on
+                state, note = "working", "It works on this again."
         with self.lock:   # done and handed back in one go
             self.set(cid, state=state, stuck=0, next="", note=note, title=title, link=f"{PROJECT}?thread={at}" if at else c["link"], session=self.session_in(m) or c["session"],
-                     hidden=c["hidden"] if state == "done" else 0, beat=0 if beat is None else now())
+                     hidden=c["hidden"] if state == "done" else 0, beat=sent if live else 0, said=at_)
             if m.get("rule") and c["by"] == OWNER:   # another agent never sets the owner's rules
                 self.learn(str(m["rule"]))
             if state != c["state"]:
@@ -751,7 +759,7 @@ class Desk(Loops, Teams):
         waits there. "lost" runs when it did not get there and the thread has said nothing since."""
         cid = c["id"]
         if c["state"] != "approval" or not any(q["own"] for q in asks(c["note"])):
-            self.set(cid, state="working", hidden=0, stuck=0, note=note, beat=now() + 300)   # time for the thread to wake up and say so itself
+            self.set(cid, state="working", hidden=0, stuck=0, note=note, beat=now() + 300, said=now())   # time for the thread to wake up and say so itself
         mine = self.card(cid)["updated"]
 
         def run():
@@ -780,6 +788,9 @@ class Desk(Loops, Teams):
             if self.place(c) != "here" and c["gate"] != "team":
                 self.set(c["id"], state="done", note=STOPPED)
                 self.q("update runs set state='stopped', at='' where at=?", c["id"])
+        if self.q("select 1 from cards where state='approval' and beat>0 and beat<?", now() - SILENT_S):
+            self.q("update cards set beat=0 where state='approval' and beat<?", now() - SILENT_S)
+            self.bump()
 
     # ------------------------------------------------ the answers
     def answer(self, cid, picks, text="", who=OWNER):
@@ -1244,6 +1255,7 @@ class Desk(Loops, Teams):
             f["can"] = bool(c["session"]) or f["place"] != "cloud" or bool(c["gate"])   # its thread can hear an answer from here
             if c["state"] == "approval":
                 f["asks"] = self.questions(c, owner=True)
+                f["also"] = c["beat"] > now() - SILENT_S   # it asks, and works on meanwhile
             cards.append(f)
         steps = {r["at"]: f"{r['step'] + 1} of {len(json.loads(r['spec'])['steps'])}" for r in self.q("select * from runs where state='running' and at<>''")}
         for f in cards:

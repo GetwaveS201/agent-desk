@@ -601,6 +601,51 @@ def test_a_cloud_thread_that_stops_leaves_working_by_itself(cloud):
     assert cloud.card(a)["state"] == "working"
 
 
+def test_a_word_that_comes_late_or_twice_counts_once(cloud):
+    """This computer slept: the relay lost "waiting", another thread says it again later. An answered question never comes back."""
+    a, t = cloud.start_work("Muse", "Job"), time.time()
+    sent(cloud, a)
+    age = lambda s: cloud.q("update cards set beat=beat-?, updated=updated-? where id=?", s, s, a)   # noqa: E731
+    say = lambda state, note, at, **m: tell(cloud, a, state=state, note=note, at=at, thread=THREAD, session="cse_01abcdefghij", **m)   # noqa: E731
+    say("working", "Building", t, beat=0, sent=t)
+    age(4000)
+    cloud.set(a, state="done", note=cloud.module.STOPPED)
+    age(10)
+    ask = "Which look? Red | Blue"
+    say("waiting", ask, time.time() - 5)
+    assert (cloud.card(a)["state"], cloud.card(a)["note"]) == ("approval", ask)
+    asked = cloud.card(a)["said"]
+    cloud.answer(a, {"0": "Red"})
+    say("waiting", ask, asked)   # said again
+    assert cloud.card(a)["state"] == "working"
+    cloud.set(a, state="done", note=cloud.module.STOPPED)
+    say("waiting", ask, asked)
+    assert cloud.card(a)["state"] == "done"
+    say("waiting", ask, asked, beat=300, sent=time.time())   # its machine works on, and that question was answered
+    assert cloud.card(a)["state"] == "working"
+    cloud.move(a, "done")   # the owner's own word stands
+    say("working", "Building", t, beat=300, sent=time.time())
+    say("done", "All built", asked + 1)
+    assert cloud.card(a)["note"].startswith("You put this in Done")
+
+
+def test_a_thread_that_asks_and_works_on_shows_in_both_boxes(cloud):
+    a = cloud.start_work("Muse", "Job")
+    sent(cloud, a)
+    say = lambda **m: tell(cloud, a, state="waiting", note="Which look? Red | Blue", at=t, thread=THREAD, session="cse_01abcdefghij", **m)   # noqa: E731
+    also = lambda: (cloud.card(a)["state"], next(c for c in cloud.state()["cards"] if c["id"] == a)["also"])   # noqa: E731
+    t = time.time()
+    say()
+    assert also() == ("approval", False)
+    v = cloud.v
+    say(beat=400, sent=time.time())
+    assert also() == ("approval", True) and cloud.v > v
+    cloud.q("update cards set beat=beat-150")
+    v, cloud.door_ok, cloud.door_at, cloud.looked = cloud.v, True, time.time() - 200, time.time()
+    cloud.quiet()
+    assert also() == ("approval", False) and cloud.v > v
+
+
 def test_a_thread_resolved_in_claude_leaves_waiting(cloud):
     a = cloud.start_work("Muse", "Pick a look")
     sent(cloud, a)
@@ -634,7 +679,7 @@ def test_a_thread_is_asked_to_look_for_resolved_ones_only_while_others_wait(tmp_
     srv = HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     (tmp_path / "desk.code").write_text(CODE)
-    env = {**os.environ, "TMPDIR": str(tmp_path), "AGENT_DESK_STATUS": f"http://127.0.0.1:{srv.server_port}/", "AGENT_DESK_CODE": str(tmp_path / "desk.code")}
+    env = {**os.environ, "TMPDIR": str(tmp_path), "AGENT_DESK_STATUS": f"http://127.0.0.1:{srv.server_port}/", "AGENT_DESK_CODE": str(tmp_path / "desk.code"), "GIT_DIR": str(tmp_path / "no")}
     run = lambda *a: subprocess.run([sys.executable, str(HERE / "tell.py"), *a], env=env, capture_output=True, text=True, timeout=20).stdout  # noqa: E731
     one, two = THREAD, THREAD + "2"
     assert "resolved" not in run("waiting", one, "Pick a look", "Red | Blue?")   # its own question
@@ -799,12 +844,12 @@ def test_the_ticker_runs_until_the_next_word(tmp_path):
             self.end_headers()
     door = HTTPServer(("127.0.0.1", PORT + 2), Door)
     threading.Thread(target=door.serve_forever, daemon=True).start()
-    env = {**os.environ, "TMPDIR": str(tmp_path), "AGENT_DESK_STATUS": f"http://127.0.0.1:{PORT + 2}/", "AGENT_DESK_EVERY": "0.2", "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_1"}
+    env = {**os.environ, "TMPDIR": str(tmp_path), "AGENT_DESK_STATUS": f"http://127.0.0.1:{PORT + 2}/", "AGENT_DESK_EVERY": "0.2", "AGENT_DESK_CODE": str(tmp_path / "none"), "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_1", "GIT_DIR": str(tmp_path / "no")}
     run = lambda state: subprocess.run([sys.executable, str(HERE / "tell.py"), state, THREAD, "A title", "A note", "abcdef-code"], env=env, capture_output=True, text=True, timeout=20).stdout  # noqa: E731
     try:
         assert run("working") == "The desk has it.\n"
         until(lambda: len(got) >= 3)
-        assert got[0] == ("/abcdef-code", {"state": "working", "thread": THREAD, "title": "A title", "note": "A note", "session": "cse_1", "beat": 0}) and got[2][1]["beat"] > 0
+        assert got[0] == ("/abcdef-code", {"state": "working", "thread": THREAD, "title": "A title", "note": "A note", "session": "cse_1", "beat": 0, "at": got[0][1]["at"]}) and got[2][1]["beat"] > 0 and got[2][1]["at"] == got[0][1]["at"]
         run("start:codex")
         assert any(g[1].get("start") == "codex" for g in got)
         run("done")
@@ -812,6 +857,65 @@ def test_the_ticker_runs_until_the_next_word(tmp_path):
         time.sleep(0.8)
         assert len(got) == n and got[-1][1]["state"] == "done"
     finally:
+        door.shutdown()
+        door.server_close()
+
+
+def test_git_gives_away_a_thread_that_forgot_to_say_it_works(tmp_path):
+    got, git = [], lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@b.c", *a], env=env, check=True, capture_output=True, timeout=20)   # noqa: E731
+
+    class Door(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+    door = HTTPServer(("127.0.0.1", 0), Door)
+    threading.Thread(target=door.serve_forever, daemon=True).start()
+    repo, code, tmp = tmp_path / "repo", tmp_path / "desk.code", tmp_path / "tmp"
+    repo.mkdir(), tmp.mkdir(), code.write_text(CODE)
+    (repo / "tell.py").write_bytes((HERE / "tell.py").read_bytes())
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "TMPDIR": str(tmp), "AGENT_DESK_STATUS": f"http://127.0.0.1:{door.server_port}/", "AGENT_DESK_CODE": str(code),
+           "AGENT_DESK_EVERY": "0.2", "AGENT_DESK_SETTLE": "1", "CLAUDE_CODE_REMOTE_SESSION_ID": "cse_1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    run = lambda *a, **e: subprocess.run([sys.executable, str(repo / "tell.py"), *a], env={**env, **e}, capture_output=True, text=True, timeout=20).stdout  # noqa: E731
+    commit = lambda: (Path(tmp / "agent-desk-git").unlink(missing_ok=True), git("commit", "-q", "--allow-empty", "-m", "x"))   # noqa: E731
+    try:
+        git("init", "-q")
+        assert "first run it again with: working" in run("waiting", THREAD, "A title", "Red | Blue?")
+        hook = repo / ".git" / "hooks" / "reference-transaction"
+        assert os.access(hook, os.X_OK)
+        commit()   # tidying up right after its word
+        time.sleep(0.6)
+        assert len(got) == 1
+        time.sleep(1)
+        commit()
+        until(lambda: len(got) >= 3)
+        assert got[-1]["state"] == "waiting" and got[-1]["beat"] > 0 and got[-1]["at"] == got[0]["at"]   # still a question, and it works
+        run("done", THREAD, "A title", "All done")
+        n = len(got)
+        time.sleep(1.2)
+        assert len(got) == n
+        commit()   # new work after its last reply
+        until(lambda: len(got) >= n + 2)
+        assert (got[-1]["state"], got[-1]["note"], got[-1]["title"]) == ("working", "It works on this again.", "A title")
+        run("waiting", THREAD, "A title", "Ok?")
+        # the next thread that speaks says the others' last word again, not its own
+        (tmp_path / "desk-waiting" / "retold").unlink()
+        n = len(got)
+        run("done", THREAD + "2", "Other", "Ok")
+        again = [g for g in got[n:] if g["thread"] == THREAD]
+        assert [g["note"] for g in again] == ["Ok?"] and "beat" not in again[0]
+        # a hook that is already there stays, and the owner's own computer gets none
+        hook.write_text("mine")
+        run("done", THREAD, "A title", "Ok")
+        assert hook.read_text() == "mine"
+        hook.unlink()
+        run("done", THREAD, "A title", "Ok", CLAUDE_CODE_REMOTE_SESSION_ID="")
+        assert not hook.exists()
+    finally:
+        run("done", THREAD, "A title", "Ok")
         door.shutdown()
         door.server_close()
 

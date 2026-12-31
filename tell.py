@@ -11,6 +11,8 @@ it:  "Which look next? Red | Blue". The answer comes back as a message. A yes to
 when other threads wait on the desk, this prints which ones and what to look up. No ids = looked, none is resolved.
 "working" also leaves a small ticker behind that says "still here" every 30 seconds. It dies with the thread's machine soon after the thread stops, so
 a thread that forgets to say "done" still leaves the Working box by itself. "waiting" and "done" stop the ticker.
+A thread that goes on and forgets to say "working" shows up all the same: a small git hook in its own cloud copy of the repo (never on the owner's computer, never over
+a hook that is there) sees it use git and says so. And a word the desk missed (that computer slept) is said again by whichever thread works next.
 
 It needs your relay's address ("door") and the path of the file with the project's code ("claude_project": {"code_file"}). It reads them from settings.json next to it,
 or from AGENT_DESK_STATUS (https://.../desk-status/) and AGENT_DESK_CODE. The code itself never goes into a repo.
@@ -32,6 +34,10 @@ URL = os.environ.get("AGENT_DESK_STATUS") or S.get("door", "") + "-status/"
 CODE = Path(os.environ.get("AGENT_DESK_CODE") or S.get("claude_project", {}).get("code_file", "desk.code"))
 WAITS = CODE.parent / "desk-waiting"   # one small file for each thread that waits for the owner, seen by every thread of the project
 LOOK_S = 600                           # the project is asked at most this often
+RETELL_S, KEEP_S = 300, 24 * 3600      # words the desk may have missed are said again this often, for this long
+GIT = Path(tempfile.gettempdir()) / "agent-desk-git"   # touched when the thread uses git
+IDLE_S = 600                           # no git for this long: a thread that only git gave away has stopped
+SETTLE_S = float(os.environ.get("AGENT_DESK_SETTLE") or 300)   # git right after "waiting" or "done" is only tidying up
 EVERY_S = float(os.environ.get("AGENT_DESK_EVERY") or 30)
 MOST_S = 8 * 3600
 
@@ -41,16 +47,80 @@ def send(code, word):
 
 
 def tick(code, word, last, said):
-    while time.time() < float(said) + MOST_S:
+    alive, start = last.with_suffix(".tick"), time.time()
+    while time.time() < start + MOST_S:
+        alive.touch()
         time.sleep(EVERY_S)
+        if os.environ.get("AGENT_DESK_BY_GIT") and time.time() - GIT.stat().st_mtime > IDLE_S:
+            return
         with last.open("r+") as f:
             fcntl.flock(f, fcntl.LOCK_EX)   # never lands after a newer word
             if f.read() != said:
                 return
             try:
-                send(code, {**word, "beat": round(time.time() - float(said), 1)})
+                send(code, {**word, "beat": round(time.time() - float(said), 1), "at": float(said), "sent": time.time()})
             except OSError:
                 pass
+        retell(word["thread"])
+
+
+def ticker(argv, said, **env):
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv], env={**os.environ, "AGENT_DESK_TICK": said, **env}, start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def retell(thread):
+    """Say the last "waiting" and "done" of the other threads again: the desk's computer may have slept through them. The desk knows by "at" which ones it had."""
+    mark = WAITS / "retold"
+    try:
+        if not CODE.exists() or mark.exists() and time.time() - mark.stat().st_mtime < RETELL_S:
+            return
+        WAITS.mkdir(exist_ok=True)
+        mark.touch()
+        for f in WAITS.glob("word-*.json"):
+            word = json.loads(f.read_text())
+            if time.time() - word["at"] > KEEP_S:
+                f.unlink(missing_ok=True)
+            elif word["thread"] != thread and word["state"] != "working":
+                send(CODE.read_text().strip(), word)
+    except (OSError, ValueError, KeyError):
+        pass
+
+
+def hook():
+    """The git hook that gives away a thread that works and did not say so. Only in a cloud thread's own copy of the repo."""
+    git = lambda *a: subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), *a], capture_output=True, text=True).stdout.strip()   # noqa: E731
+    if not os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or git("config", "core.hooksPath"):
+        return
+    at = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    f = Path(at) / "hooks" / "reference-transaction"
+    if not at or f.exists():
+        return
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(f"""#!/bin/sh
+# Agent Desk (tell.py): this thread uses git, so it works. At most once a minute, and it never holds git up.
+[ "$1" = committed ] || exit 0
+[ -n "$(find '{GIT}' -mmin -1 2>/dev/null)" ] && exit 0
+: > '{GIT}'
+'{sys.executable}' '{Path(__file__).resolve()}' again </dev/null >/dev/null 2>&1 &
+exit 0
+""")
+    f.chmod(0o755)
+
+
+def again():
+    """The hook saw this thread use git. If its ticker is gone, or its last word was "waiting" or "done" a while ago, it works and the desk does not know."""
+    mine = sorted(GIT.parent.glob("agent-desk-*.word"), key=lambda f: f.stat().st_mtime)
+    if not mine:
+        return
+    argv, said = json.loads(mine[-1].read_text())
+    alive = mine[-1].with_suffix(".tick")
+    if alive.exists() and time.time() - alive.stat().st_mtime < EVERY_S * 2.5 + 20 or argv[0] != "working" and time.time() - float(said) < SETTLE_S:
+        return
+    if argv[0] == "done":   # new work after its last reply
+        argv = ["working", argv[1], argv[2], "It works on this again.", *argv[4:]]
+        os.execve(sys.executable, [sys.executable, str(Path(__file__).resolve()), *argv], {**os.environ, "AGENT_DESK_BY_GIT": "1"})
+    ticker(argv, said, **({} if argv[0] == "working" else {"AGENT_DESK_BY_GIT": "1"}))   # a question stays a question, and it works too
 
 
 def closed(ids):
@@ -63,6 +133,7 @@ def closed(ids):
         for i in ids:
             send(code, {"state": "closed", "thread": i})
             (WAITS / i).unlink(missing_ok=True)
+            (WAITS / f"word-{i}.json").unlink(missing_ok=True)
         (WAITS / "looked").write_text(str(time.time()))
         print("The desk has it.")
     except (OSError, ValueError) as e:
@@ -94,6 +165,8 @@ def others(do, thread, title):
 def main():
     if sys.argv[1:2] == ["closed"]:
         return closed(sys.argv[2:])
+    if sys.argv[1:] == ["again"]:
+        return again()
     do, _, agent = (sys.argv[1] if len(sys.argv) > 1 else "").partition(":")
     if len(sys.argv) not in (5, 6) or do not in ("working", "waiting", "done", "start") or (do == "start") != bool(agent):
         sys.exit(__doc__)
@@ -110,17 +183,28 @@ def main():
             send(code, word)
             return print(f"The desk has it. {agent.capitalize()}'s result comes back into this thread as a message.")
         said, on = str(time.time()), do == "working"
+        word["at"] = float(said)
         with last.open("a+") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
             f.truncate(0)
             f.write(said)
             f.flush()
             if on:   # first, so a desk that does not answer right now still hears it later
-                subprocess.Popen([sys.executable, *sys.argv], env={**os.environ, "AGENT_DESK_TICK": said}, start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                ticker(sys.argv[1:], said)
+            last.with_suffix(".tick").unlink(missing_ok=True)
+            mine = last.with_suffix(".word")
+            mine.touch(0o600)
+            mine.write_text(json.dumps([sys.argv[1:], said]))
+            if CODE.exists():
+                WAITS.mkdir(exist_ok=True)
+                (WAITS / f"word-{Path(word['thread']).name}.json").write_text(json.dumps(word))
+            hook()
             send(code, {**word, "beat": 0} if on else word)
         print("The desk has it.")
+        if not on:
+            print("When you go on with this, even if the answer came here and not from the desk, first run it again with: working")
         others(do, word["thread"], word["title"])
+        retell(word["thread"])
     except (OSError, ValueError) as e:   # never worth stopping the work for
         print("The desk did not answer, carry on:", str(e).replace(code or "\0", "<code>"))
 

@@ -25,6 +25,8 @@ By default Claude works on your computer, through Claude Code. If you use a [cla
 
 A thread you resolve in the project leaves *Waiting for you* this way. claude.ai tells nobody outside the project that a thread was resolved, so the next thread that talks to the desk looks it up, at most every 10 minutes and only while something waits.
 
+A thread that works on without saying so shows up anyway. The first time a thread runs `tell.py`, it puts a small git hook (`reference-transaction`) in its own cloud copy of the repo, unless there is one already. When the thread uses git after it said `waiting` or `done`, the desk hears that it works. If a question of it still waits, it stands in both boxes. A thread that never uses git has to say `working` itself. What the desk missed while your computer slept is said again by the next thread that works.
+
 Answers from the desk go into a thread with `claude -p --cloud`, so Claude Code has to be signed in on your computer. Claude marks them as "not an approval": a yes to money is said in the thread itself.
 
 ## The task's prompt
