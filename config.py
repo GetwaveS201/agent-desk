@@ -24,6 +24,7 @@ DEFAULTS = {
     "helpers_answer": False,          # may an agent answer a waiting card for you? Never money or deleting
     "closed": [],                     # places a debate may never read, as part of a path or an address, like "/.ssh" or "127.0.0.1:9000"
     "keep_env": [],                   # names of environment keys an agent may see, like ANTHROPIC_API_KEY. Using a key costs money per use
+    "talk": False,                    # the Talk button: say a job out loud. The first start with it gets a speech model (about 450 MB)
     "memory": True,                   # the shared notes (memory/*.md)
     "rules_file": "rules.md",
     "door": "",                       # your relay's address, only for agents that live in the cloud, like the Muse app

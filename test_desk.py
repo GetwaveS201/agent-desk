@@ -28,7 +28,7 @@ stdin = sys.stdin.read()
 prompt = stdin
 if "--prompt-file" in args: prompt = open(args[args.index("--prompt-file") + 1], encoding="utf-8").read()
 if me == "antigravity" and "-p" in args: prompt = args[args.index("-p") + 1]
-if args[:2] in (["auth", "status"], ["login", "status"]):
+if args[:2] in (["auth", "status"], ["login", "status"], ["login", "--status"]):
     sys.exit(0)
 if args[:1] == ["app-server"]:
     print(json.dumps({{"id": 2, "result": {{"rateLimits": {{"primary": {{"usedPercent": 5, "windowDurationMins": 300, "resetsAt": 0}}, "secondary": {{"usedPercent": 7, "windowDurationMins": 10080, "resetsAt": 0}}}}}}}})); sys.exit(0)
@@ -857,8 +857,25 @@ def test_join_keeps_what_was_there(desk, monkeypatch, tmp_path):
     desk.module.agents.join("antigravity")
     got = json.loads(f.read_text())
     assert got["more"] == 1 and got["mcpServers"]["other"] == {"command": "x"} and got["mcpServers"]["desk"]["args"][-1] == "antigravity"
+    may = tmp_path / ".gemini/antigravity-cli/settings.json"
+    may.write_text('{"permissions": {"deny": ["command(rm)"], "allow": ["command(git)"]}, "theme": "dark"}')
+    desk.module.agents.join("antigravity"), desk.module.agents.join("antigravity")
+    assert json.loads(may.read_text()) == {"permissions": {"deny": ["command(rm)"], "allow": ["command(git)", "mcp(desk/*)"]}, "theme": "dark"}   # only the desk's own tools, once
     desk.module.agents.join("claude")
     assert desk.log()[-1]["args"][:5] == ["mcp", "add", "--scope", "user", "desk"]
+
+
+def test_antigravity_starts_here_as_soon_as_its_program_is_there(desk, monkeypatch, tmp_path):
+    ag = desk.module.agents
+    monkeypatch.setattr(ag, "WIN", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    assert not ag.runs_here("antigravity")
+    (tmp_path / "local/agy/bin").mkdir(parents=True)
+    (tmp_path / "local/agy/bin/agy.exe").write_text("")   # its installer does not always say where it is
+    assert ag.runs_here("antigravity") and ag.program("agy") == [str(tmp_path / "local/agy/bin/agy.exe")]
+    got = {"session": ""}
+    ag._antigravity('{"conversation_id": "c1", "status": "CANCELED", "response": "half"}', got)
+    assert got["done"] is False and got["session"] == "c1"
 
 
 @pytest.mark.skipif(not (HERE / "door.py").exists(), reason="this desk uses another relay")
@@ -1005,7 +1022,7 @@ while head := sys.stdin.buffer.readline():
     sound = sys.stdin.buffer.read(ask["bytes"])
     if sound == b"crash!":
         sys.exit(1)
-    print(json.dumps({"text": f"{len(sound)} after [{ask['before']}]" if sound else ""}), flush=True)
+    print(json.dumps({"text": f"{len(sound)}{' new' * ask['new']}{' end' * ask['end']}" if sound else ""}), flush=True)
 """
 
 
@@ -1021,13 +1038,13 @@ def press(d, path, body, key=None):
 def test_talk_writes_down_and_starts_a_job(desk, tmp_path):
     (tmp_path / "ear.py").write_text(FAKE_EAR)
     desk.ear.cmd = [sys.executable, str(tmp_path / "ear.py")]
-    assert press(desk, "/api/hear?before=", b"") == (200, {"text": ""})   # wakes it
+    assert press(desk, "/api/hear", b"") == (200, {"text": ""})   # wakes it
     ear = desk.ear.p
-    assert press(desk, "/api/hear?before=fix%20the", b"\n\0\n\0") == (200, {"text": "4 after [fix the]"})
+    assert press(desk, "/api/hear?new=1", b"\n\0\n\0") == (200, {"text": "4 new"})
     assert desk.ear.p is ear                                            # the same one, its model is loaded once
-    assert press(desk, "/api/hear?before=", b"\0\0", "wrong")[0] == 403   # only the desk's own page
-    assert press(desk, "/api/hear?before=", b"crash!")[0] == 400
-    assert press(desk, "/api/hear?before=", b"\0\0") == (200, {"text": "2 after []"})   # it comes back by itself
+    assert press(desk, "/api/hear?end=1", b"\0\0", "wrong")[0] == 403   # only the desk's own page
+    assert press(desk, "/api/hear?", b"crash!")[0] == 400
+    assert press(desk, "/api/hear?&end=1", b"\0\0") == (200, {"text": "2 end"})   # it comes back by itself
     ear = desk.ear.p
     desk.ear.rest(ear)
     assert ear.poll() is not None and desk.ear.p is None                # nobody talks: its memory is free again
@@ -1040,6 +1057,6 @@ def test_talk_writes_down_and_starts_a_job(desk, tmp_path):
 
 
 def test_a_said_job_gets_a_short_name(desk):
-    for said, name in {"Codex, review the login page.": "Review the login page", "Ask Codex to check the prices": "Check the prices", "fix it": "Fix it",
+    for said, name in {"Codex, review the login page.": "Review the login page", "Codex can you check the prices": "Check the prices", "Ask Codex to check the prices": "Check the prices", "fix it": "Fix it",
                        "Muse is broken, fix it.": "Muse is broken, fix it", "Okay.": "Okay"}.items():
         assert desk.module.short_title(said) == name

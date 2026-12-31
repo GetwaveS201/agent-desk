@@ -97,7 +97,7 @@ dialog::backdrop{background:#0b1020a6}
 #d form.new button{align-self:flex-start;min-height:58px;padding:0 34px}
 /* Talk */
 .said{width:100%;min-height:150px;max-height:46dvh;overflow-y:auto;font-size:26px;line-height:1.5;font-weight:500;border-radius:18px;padding:4px 6px;white-space:pre-wrap;overflow-wrap:anywhere;outline-offset:4px}
-.said.writes::after{content:" …";color:var(--soft)}.said:empty:not(.writes)::before{content:"Just say it, like you would to a friend.";color:var(--soft);font-weight:400}
+.said.live:not(:empty)::after{content:"";display:inline-block;width:3px;height:1em;margin-left:3px;vertical-align:-.14em;border-radius:2px;background:var(--go)}.said:empty::before{content:"Just say it, like you would to a friend.";color:var(--soft);font-weight:400}
 .mic{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--field);color:var(--soft)}.mic.on{background:var(--go);color:var(--goT);box-shadow:0 0 0 calc(var(--v,0)*11px) color-mix(in srgb,var(--go) 30%,transparent);transition:box-shadow .1s}
 #d .top:has(.mic){align-items:center}.talk .acts{padding-bottom:28px!important}.talk .acts .go{min-height:62px;padding:0 34px;font-size:20px}
 #who .talkb{background:var(--go);color:var(--goT);padding:8px 20px;min-height:52px;border-radius:16px;font-size:18px;font-weight:700}

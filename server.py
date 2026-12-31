@@ -91,35 +91,33 @@ def one_line(s, n=160) -> str:
 def short_title(said: str) -> str:
     """A few words for the card, out of a job that was said out loud. The thread gives it a better name once it has read it."""
     names = "|".join(re.escape(a["name"]) for a in AGENTS.values())
-    words = re.sub(rf"^(?:(?:(?:ask|tell|have|get|let) (?:{names})(?: to)?|(?:{names})(?=,)|okay|ok|so|um+|uh+|hey|please|alright|all right|well|like|now|can you|could you|i want you to|i need you to|i would like you to|i'd like you to|i want to|let's|go ahead and)\b[\s,.]*)+", "", one_line(said, 400), flags=re.I)
+    words = re.sub(rf"^(?:(?:(?:ask|as|tell|have|get|let) (?:{names})(?: to)?|(?:{names})(?=,| (?!(?:is|was|has|had|and|or|does|did|can.?t|won.?t|isn.?t|doesn.?t|keeps|needs|should|will)\b))|okay|ok|so|um+|uh+|hey|please|alright|all right|well|like|now|can you|could you|i want you to|i need you to|i would like you to|i'd like you to|i want to|let's|go ahead and)\b[\s,.]*)+", "", one_line(said, 400), flags=re.I)
     first = re.split(r"(?<=[\w)])[.?!](?:\s|$)", words or said, maxsplit=1)[0].split()
     name = " ".join(first[:12])[:80].rstrip(",;: ")
     return name[:1].upper() + name[1:]
 
 
 class Ear:
-    """The Talk button: ear.py writes down what the owner says. It stays for a few minutes after the last word, then its memory is free again."""
-    STAY_S, FIRST_S, MOST_S = 300, 900, 90   # the first time it may have to load its model
+    """The Talk button: ear.py writes down what the owner says, while they say it. It stays for half an hour after the last word, so the next talk starts at once; then its memory is free again."""
+    STAY_S, FIRST_S, MOST_S = 1800, 1800, 90   # the first time it has to get its model
 
     def __init__(self):
-        self.can = importlib.util.find_spec("faster_whisper") is not None
-        self.cmd = [sys.executable, str(HERE / "ear.py"), ", ".join(a["name"] for a in AGENTS.values())]
+        self.cmd = [sys.executable, str(HERE / "ear.py"), str(HOME / "ear")]
         self.lock, self.p, self.timer = threading.Lock(), None, None
 
-    def hear(self, sound: bytes, before="") -> str:
+    def hear(self, sound: bytes, **what) -> str:
         with self.lock:
             if self.timer:
                 self.timer.cancel()
             new = not self.p or self.p.poll() is not None
             if new:
-                low = {"creationflags": QUIET["creationflags"] | 0x4000} if WIN else {}   # below normal: what the owner does on this computer goes first
-                self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **low)
+                self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **QUIET)
             p = self.p
             late = threading.Timer(self.FIRST_S if new else self.MOST_S, p.kill)
             late.daemon = True
             late.start()
             try:
-                p.stdin.write(json.dumps({"bytes": len(sound), "before": before}).encode() + b"\n" + sound)
+                p.stdin.write(json.dumps({"bytes": len(sound), **what}).encode() + b"\n" + sound)
                 p.stdin.flush()
                 return json.loads(p.stdout.readline())["text"]
             except (OSError, ValueError):
@@ -513,7 +511,7 @@ class Desk(Loops, Teams):
                 where = self.place(c)
                 if c["id"] in self.busy or where == "cloud" and not self.project_key():
                     continue
-                if where == "away":   # it takes the job at its next look
+                if where == "away":   # no program of it here: it takes the job at its next look
                     self.set(c["id"], next="look", note=f"Waiting for {self.name(c)} to pick it up")
                     continue
                 if where == "here":
@@ -1069,6 +1067,9 @@ class Desk(Loops, Teams):
             r = subprocess.run([*agents.program(a["sign_in"][0]), *a["sign_in"][1:]], env=agents.clean(), capture_output=True, timeout=600, stdin=subprocess.DEVNULL, **QUIET)
             if r.returncode == 0:
                 self.signed[agent] = "ready"
+                if a.get("join_file"):
+                    agents.join(agent)
+                    self.kv("joined-" + agent, now())
                 for c in self.q("select id from cards where agent=? and stuck=1 and note like '%signed out%'", agent):
                     self.fresh(c["id"])
                 self.bump()
@@ -1319,7 +1320,7 @@ class Desk(Loops, Teams):
 
     def inbox(self):
         """Any program can add work: inbox/<name>.json {"title", "brief", "agent", "folder", "cost"}, or {"past": [...]} to hand over old threads. The clock of the loops ticks here too."""
-        code = [HERE / f for f in ("server.py", "agents.py", "loops.py", "teams.py", "team_words.py", "config.py", *filter(None, [S["extra"]]))]
+        code = [HERE / f for f in ("server.py", "ear.py", "agents.py", "loops.py", "teams.py", "team_words.py", "config.py", *filter(None, [S["extra"]]))]
         born = [f.stat().st_mtime for f in code]
         while True:
             if [f.stat().st_mtime for f in code] != born and not self.busy and not self.lead_busy:   # new code landed: start again with it
@@ -1359,7 +1360,7 @@ class Desk(Loops, Teams):
                 f["step"] = steps[f["id"]]
         return {"v": self.v, "app": APP, "owner": OWNER, "cards": cards, "earlier": [face(c) for c in self.q("select * from cards where hidden=1 and gate<>'loop' order by updated desc limit 40")],
                 "agents": [{"id": k, "name": a["name"], "color": a["color"], "is": "thinking" if k == "claude" and self.lead_busy else self.signed[k], "seen": float(self.kv(f"{k}-seen") or self.kv(f"joined-{k}") or 0)} for k, a in AGENTS.items()],
-                "loops": self.loops(), "teams": self.teams_short(), "folders": [k for k, f in self.folders.items() if (f / ".git").exists()], "cloud": bool(PROJECT), "project": bool(self.project_key()) or not PROJECT, "oops": self.kv("oops"), "page": max((HERE / f).stat().st_mtime for f in ("page.html", "talk.js", "teams.js", "teams.css")), "door": self.door_ok, "relay": DOOR, "talk": self.ear.can}
+                "loops": self.loops(), "teams": self.teams_short(), "folders": [k for k, f in self.folders.items() if (f / ".git").exists()], "cloud": bool(PROJECT), "project": bool(self.project_key()) or not PROJECT, "oops": self.kv("oops"), "page": max((HERE / f).stat().st_mtime for f in ("page.html", "talk.js", "teams.js", "teams.css")), "door": self.door_ok, "relay": DOOR, "talk": S["talk"]}
 
     def link(self, c):
         """Where a card opens: its thread in the agent's own app."""
@@ -1493,13 +1494,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         d, path = self.desk, self.path
         n = int(self.headers.get("Content-Length") or 0)
-        if not self.ours() or n > (16_000_000 if path.startswith("/api/team/file") and self.headers.get("X-Desk") == d.page_key else 1_000_000 if path.startswith("/api/hear?") else 500_000):
+        if not self.ours() or n > (16_000_000 if path.startswith("/api/team/file") and self.headers.get("X-Desk") == d.page_key else 1_000_000 if path.partition("?")[0] == "/api/hear" else 500_000):
             return self.send(403, {"error": "no"})
-        if path.startswith("/api/hear?"):   # a piece of what the owner says; an empty one only wakes the ear
+        if path.partition("?")[0] == "/api/hear":   # the sound since the last time; none only wakes the ear
             if self.headers.get("X-Desk") != d.page_key:
                 return self.send(403, {"error": "reload"})
             try:
-                return self.send(200, {"text": d.ear.hear(self.rfile.read(n), urllib.parse.parse_qs(path.partition("?")[2]).get("before", [""])[0])})
+                return self.send(200, {"text": d.ear.hear(self.rfile.read(n), new="new=1" in path, end="end=1" in path)})
             except ValueError as e:
                 return self.send(400, {"error": str(e)})
         if path.startswith("/api/team/file?") and self.headers.get("X-Desk") == d.page_key:
@@ -1596,6 +1597,8 @@ def main():
     for work in ((desk.door, desk.inbox) if DOOR else (desk.inbox,)):
         threading.Thread(target=work, daemon=True).start()
     desk.write_board()
+    if S["talk"] and not any((HOME / "ear").glob("sherpa-*")):   # get it now, so the first press does not wait for it
+        threading.Thread(target=desk.ear.hear, args=(b"",), daemon=True).start()
     desk.look_signed()
     desk.pick_up()
     desk.pump()

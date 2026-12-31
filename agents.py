@@ -21,7 +21,9 @@ from pathlib import Path
 
 from config import HERE, HOME, QUIET, S, WIN
 
-NPM = {"claude": "@anthropic-ai/claude-code/bin/claude.exe", "codex": "@openai/codex/bin/codex.js"}   # the real programs behind npm's .cmd files on Windows
+NPM = "APPDATA", "npm/node_modules"
+REAL = {"claude": (*NPM, "@anthropic-ai/claude-code/bin/claude.exe"), "codex": (*NPM, "@openai/codex/bin/codex.js"),   # Windows: the real programs behind npm's .cmd files,
+        "agy": ("LOCALAPPDATA", "agy/bin/agy.exe")}                                                                    # and one whose installer may not say where it is
 DESK = [sys.executable.replace("pythonw", "python"), str(HERE / "bridge.py")]
 
 
@@ -81,7 +83,7 @@ def _antigravity(line, got):
     except ValueError:
         return
     got["session"], got["final"], got["error"] = m.get("conversation_id") or got["session"], str(m.get("response") or ""), str(m.get("error") or "")
-    got["done"] = not got["error"] and str(m.get("status", "")).upper() != "ERROR"
+    got["done"] = not got["error"] and str(m.get("status") or "SUCCESS").upper() == "SUCCESS"
 
 
 def _text(line, got):
@@ -114,10 +116,10 @@ BUILT_IN = {
              "again": ["muse", "exec", "--session-id", "{session}", "{args}", "--prompt-file", "{file}"],
              "join_file": ("~/.config/muse/settings.json", "mcp_servers", {"transport": "stdio", "enabled": True}, {"schema_version": 1}), "link": "https://muse.ai"},
     "antigravity": {"name": "Antigravity", "color": "#1a73e8", "read": _antigravity,
-                    "args": ["--mode", "accept-edits"],
-                    "run": ["agy", "--output-format", "json", "{args}", "-p", "{prompt}"],
+                    "run": ["agy", "--output-format", "json", "{args}", "-p", "{prompt}"],   # without a --mode it takes its own safe one: it may change files in its folder, and what cannot be undone is refused
                     "again": ["agy", "--output-format", "json", "{args}", "--conversation", "{session}", "-p", "{prompt}"],
-                    "join_file": ("~/.gemini/config/mcp_config.json", "mcpServers", {}, {})},
+                    "signed": ["agy", "login", "--status"], "sign_in": ["agy", "login"],
+                    "join_file": ("~/.gemini/config/mcp_config.json", "mcpServers", {}, {}), "may_file": ("~/.gemini/antigravity-cli/settings.json", "mcp(desk/*)")},
 }
 AGENTS = {}
 for _id, _more in {**{k: {} for k in BUILT_IN}, **S["agents"]}.items():
@@ -133,8 +135,9 @@ def program(name: str) -> list[str] | None:
     own = os.environ.get(f"AGENT_DESK_{name.upper()}")   # tests, or a program in an odd place
     if own:
         return [own]
-    if WIN and name in NPM:
-        real = Path(os.environ.get("APPDATA") or "") / "npm/node_modules" / NPM[name]
+    if WIN and name in REAL:
+        base, *rest = REAL[name]
+        real = Path(os.environ.get(base) or "", *rest)
         if real.exists():
             return [str(real)] if real.suffix == ".exe" else [shutil.which("node") or "node", str(real)]
     at = shutil.which(name)
@@ -242,6 +245,18 @@ def new_session() -> str:
     return str(uuid.uuid4())
 
 
+def _settings(f: Path, new: dict | None = None) -> dict:
+    """Read an agent's own settings, or write them (what was there is kept next to it)."""
+    if new is None:
+        text = f.read_text(encoding="utf-8") if f.exists() else ""
+        return json.loads(text) if text.strip() else {}
+    if f.exists():
+        shutil.copy2(f, f.with_name(f.name + ".before-desk"))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(new, indent=2), encoding="utf-8")
+    return new
+
+
 def join(agent: str) -> str:
     """Write the desk into the agent's own settings, so any chat with it can use the desk's tools."""
     a = AGENTS[agent]
@@ -255,12 +270,14 @@ def join(agent: str) -> str:
     elif a.get("join_file"):
         at, block, more, top = a["join_file"]
         f = Path(at).expanduser()
-        got = json.loads(f.read_text(encoding="utf-8")) if f.exists() and f.read_text(encoding="utf-8").strip() else {}
-        if f.exists():
-            shutil.copy2(f, f.with_name(f.name + ".before-desk"))
-        got = {**top, **got, block: {**(got.get(block) or {}), "desk": {"command": DESK[0], "args": [DESK[1], agent], **more}}}
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps(got, indent=2), encoding="utf-8")
+        got = _settings(f)
+        _settings(f, {**top, **got, block: {**(got.get(block) or {}), "desk": {"command": DESK[0], "args": [DESK[1], agent], **more}}})
+        if a.get("may_file"):   # the desk's own tools and nothing else: nobody is there to press yes in a job
+            f, rule = Path(a["may_file"][0]).expanduser(), a["may_file"][1]
+            got = _settings(f)
+            may = got.get("permissions") or {}
+            if rule not in (may.get("allow") or []):
+                _settings(f, {**got, "permissions": {**may, "allow": [*(may.get("allow") or []), rule]}})
     else:
         raise ValueError(f"Add this MCP server to {a['name']}: " + " ".join([*DESK, agent]))
     more = " This is for Muse Code on this computer. The Muse app lives in the cloud and needs the relay (README)." if agent == "muse" and not program("muse") else ""

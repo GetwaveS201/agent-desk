@@ -7,7 +7,7 @@ One screen over all your AI agents. **Claude, Codex, Muse, Antigravity, or any o
 - **Talk to one agent, use them all.** Say to Claude: "have Codex write the tests, and let Muse try it like a customer." Each piece opens as its own thread. The results come back into Claude's thread by themselves.
 - **It works both ways.** Codex can give work to Claude the same way, and so can every other agent.
 - **Loops.** "When Codex ships a feature, Claude reviews it, Codex fixes it, Muse tries it." It runs every time, until you turn it off.
-- **Talk.** Press one button and say what you want. It opens a job for the agent you name. Your voice stays on your computer.
+- **Talk.** Press one button and say what you want. It writes while you talk, and opens a job for the agent you name. Your voice stays on your computer.
 - **Teams.** Give a hard goal. A group of agents tries ideas against each other, round after round, until it is good or you press Stop. You watch it live.
 - **You press buttons.** A question shows up as a card with its answers on it. Money and deleting are always your own press.
 - **It is yours.** It runs on your computer. No account, no tracking, nothing to install but Python. Your agents use the logins they already have.
@@ -30,11 +30,9 @@ Then press **Connect** under each agent (or run `python3 server.py --join`). Now
 
 ### Talk instead of type
 
-```
-python3 -m pip install faster-whisper
-```
+Put `"talk": true` in `settings.json` and start the desk again. Now there is a green **Talk** button. Press it and say what you want: the words show up **while you talk**. Check them, press **Start it**. Say "Codex, ..." first and Codex gets the job, else Claude.
 
-Start the desk again and there is a green **Talk** button. Press it, say what you want, check the words, press **Start it**. Say "Codex, ..." first and Codex gets the job, else Claude. The first time it loads its speech model (about 480 MB). After that it needs no internet: your computer writes the words down itself, the sound is never saved or sent. English only for now.
+Your computer writes the words down itself, with a free, open speech model (NVIDIA Nemotron, run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)). The desk gets it by itself the first time (about 450 MB), after that it needs no internet. The sound is never saved or sent. It uses about 700 MB of memory, and gives it back half an hour after your last word. A computer that cannot keep up gets a smaller model by itself. English only for now.
 
 ### Tell it where your code is
 
@@ -53,7 +51,7 @@ In a git folder every job gets **its own copy on its own branch** (`desk/<card>`
 | **Claude** | Claude Code on your computer. Or: threads in a claude.ai project ([how](docs/claude-project.md)) | with the real program |
 | **Codex** | the Codex CLI on your computer. Its threads also open in the Codex app | with the real program |
 | **Muse** | Muse Code (`muse`) on your computer, or the Muse app through the [relay](#agents-in-a-cloud) | the app: giving work, yes; taking work only with a stand-in. Muse Code: written from its manual, only tested with a stand-in |
-| **Antigravity** | the Antigravity CLI (`agy`) on your computer, or the Antigravity app picks its jobs up when you ask it to look at the desk | written from its manual, only tested with a stand-in |
+| **Antigravity** | the Antigravity CLI (`agy`, [get it](https://antigravity.google/docs/cli/install)) on your computer: jobs start at once. Without it, the Antigravity app picks its jobs up when you ask it to look at the desk | written from its manual, only tested with a stand-in |
 | **Any other** | one line in `settings.json` | with a stand-in |
 
 Something off with one of them? Please open an issue with what the card says.
